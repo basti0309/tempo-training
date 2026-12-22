@@ -6,7 +6,7 @@ Stand: Messprototyp mit erster Ansage. Die Stoppregel ist nur in der Simulation 
 
 ## Entscheidungen
 
-* Übungen zum Start: Liegestütze, Klimmzüge, Bankdrücken, Langhantelrudern, Front Squats
+* Übungen zum Start: Liegestütze, Klimmzüge, Bankdrücken, Schulterdrücken, Langhantelrudern, Front Squats
 * Gemessen wird Zeit. Das Tempo wird nur innerhalb eines Satzes verglichen, daher sind weder Maßstab noch exakter Winkel nötig. Die Kamera muss während des Satzes stehen.
 * Kein Messbereich. Läuft jemand durchs Bild, werden diese Bilder verworfen.
 * Kein Vorlauf. Die Messung startet mit der ersten erkannten Wiederholung, der Weg in die Position wird herausgerechnet.
@@ -20,6 +20,7 @@ Stand: Messprototyp mit erster Ansage. Die Stoppregel ist nur in der Simulation 
 * Deutlich langsamer heißt: mehr als die eigene Schwankung in diesem Satz, mindestens 18 %, und in zwei Wiederholungen nacheinander oder einmal sehr stark.
 * Die bestätigte Zahl steht immer für geschaffte Wiederholungen, auch beim Versagen. Hat die App genau eine mehr erkannt, gilt diese als gescheiterter Versuch und damit RIR 0, solange nichts anderes gewählt wird.
 * Fängt man sich wieder, wird die Ansage erneut scharf. Der Zeitpunkt der Ansage fließt nicht in das Lernen ein.
+* Ab der dritten Wiederholung wird jedes Tempo unter 70 % mit seinem Wert angesagt. Steht das Ziel auf „Aus“, bleibt die App still.
 * Mit weniger als drei passenden Sätzen einer Übung meldet die App nur diese Verlangsamung.
 * Danach stoppt sie bei der Verlangsamung, bei der bisher laut Bestätigung das Ziel RIR erreicht war (Median der letzten acht passenden Sätze).
 

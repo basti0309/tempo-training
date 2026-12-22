@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { Announcer, learn, signal, slowdown, type PastSet } from '../src/core/fatigue'
+import { Announcer, learn, spoken, signal, slowdown, type PastSet } from '../src/core/fatigue'
 import { rng } from './sim'
 
 const none = { at: null, sets: 0 }
@@ -92,4 +92,15 @@ test('stetige Ermüdung führt zu höchstens zwei Ansagen', () => {
     if (c > 2) more++
   }
   expect(more / N).toBeLessThan(0.01)
+})
+
+test('jede Wiederholung unter 70 % wird mit ihrem Wert angesagt', () => {
+  const say = (last: number, kind: 'stop' | 'slower' | null = null) => spoken([1, 1, 1, last], kind)
+  expect(say(.71)).toBeNull()
+  expect(say(.7)).toBeNull()
+  expect(say(.69)).toBe('69 Prozent')
+  expect(say(.44, 'slower')).toBe('Langsamer, 44 Prozent')
+  expect(say(.44, 'stop')).toBe('Stopp, 44 Prozent')
+  expect(say(.75, 'slower')).toBe('Du wirst langsamer')
+  expect(spoken([1, .5], null)).toBeNull()
 })

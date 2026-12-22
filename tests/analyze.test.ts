@@ -127,3 +127,19 @@ test('beim Versagen entfällt der letzte Versuch, sonst die unsicherste Messung'
   expect(strike(reps, 2, true)).toEqual([4, 2])
   expect(strike(reps, 1, false)).toEqual([2])
 })
+
+test.each(EXERCISES.filter((e) => e.order === 'concentric-first'))('$name: Weg in die Position zählt nicht, die erste Wiederholung meist sofort', (ex) => {
+  const extra: string[] = [], missing: string[] = [], wrong: string[] = []
+  for (const az of [0, 60, 90, 135, 225, 300]) for (const el of [-15, 0, 20, 40]) {
+    const f = simulate(ex.id, reps, { az, el, enter: true, walkUp: true, aim: 1.1, dist: 3.8, seed: az + el + 40 })
+    const n = (t: number) => analyzeSet(ex, f.filter((x) => x.t < t), { live: true }).reps.length
+    if (n(4.9) !== 0) extra.push(`${az}/${el}`)
+    if (n(6.6) !== 1) missing.push(`${az}/${el}: ${n(6.6)}`)
+    const end = finalize(ex, f, null).analysis.reps.length
+    if (end !== 8) wrong.push(`${az}/${el}: ${end}`)
+  }
+  expect(extra).toEqual([])
+  expect(wrong).toEqual([])
+  // Bekannte Grenze: Aus einigen Winkeln erscheint die erste erst mit der zweiten. Beim Sprung an die Stange öfter.
+  expect(missing.length, missing.join(' ')).toBeLessThanOrEqual(ex.id === 'pullup' ? 12 : 3)
+}, 15000)

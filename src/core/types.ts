@@ -11,7 +11,7 @@ export interface PoseFrame {
   world: Pt3[] | null
 }
 
-export type ExerciseId = 'pushup' | 'pullup' | 'bench' | 'row' | 'frontsquat'
+export type ExerciseId = 'pushup' | 'pullup' | 'bench' | 'press' | 'row' | 'frontsquat'
 export type PhaseOrder = 'concentric-first' | 'eccentric-first'
 
 /** Messsignal: hoher Wert bedeutet Endposition der Konzentrik. */
@@ -30,6 +30,8 @@ export interface Exercise {
   channels: ChannelDef[]
   /** Körperteile, die während des ganzen Satzes am selben Ort bleiben, je als Paar links und rechts */
   anchors: [number, number][]
+  /** Am Ende der Konzentrik muss der erste Punkt über dem zweiten liegen, je links und rechts */
+  above?: [number, number][]
   hint: string
 }
 

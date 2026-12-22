@@ -91,6 +91,21 @@ export const EXERCISES: Exercise[] = [
     ],
   },
   {
+    // Stehend oder sitzend. Hüfte und Schultern bleiben stehen, nur die Arme bewegen sich.
+    id: 'press', name: 'Schulterdrücken', order: 'concentric-first',
+    anchors: [[L.hip, R.hip], [L.shoulder, R.shoulder]],
+    // Der Griff zur Stange auf Schulterhöhe ist noch keine Wiederholung
+    above: [[L.wrist, L.shoulder], [R.wrist, R.shoulder]],
+    hint: 'Lass über dem Kopf Platz: Die Hände müssen auch ganz oben im Bild sein. Hüfte, Schultern und mindestens ein Arm sollten sichtbar sein.',
+    channels: [
+      heightChannel('wristL', 'Handhöhe links', L.wrist),
+      heightChannel('wristR', 'Handhöhe rechts', R.wrist),
+      relativeChannel('wristShoulderL', 'Hand zu Schulter links', L.wrist, L.shoulder),
+      relativeChannel('wristShoulderR', 'Hand zu Schulter rechts', R.wrist, R.shoulder),
+      ...elbow(1),
+    ],
+  },
+  {
     id: 'row', name: 'Langhantelrudern', order: 'concentric-first',
     anchors: [[L.hip, R.hip], [L.shoulder, R.shoulder]],
     hint: 'Mindestens ein Arm sollte sichtbar sein. Seitlich oder schräg von vorn.',

@@ -120,3 +120,16 @@ export class Announcer {
     return kind
   }
 }
+
+/** Unter diesem Tempo wird der Wert jeder Wiederholung angesagt */
+export const LOW = 70
+
+/** Text der Sprachausgabe nach einer Wiederholung. null: nur der kurze Ton. */
+export function spoken(v: number[], kind: Signal): string | null {
+  const pct = Math.round(100 * v[v.length - 1])
+  // Vor der dritten Wiederholung ist der eigene Rhythmus noch unbekannt
+  const low = v.length >= 3 && pct < LOW ? `${pct} Prozent` : null
+  if (kind === 'stop') return low ? `Stopp, ${low}` : 'Stopp'
+  if (kind === 'slower') return low ? `Langsamer, ${low}` : 'Du wirst langsamer'
+  return low
+}

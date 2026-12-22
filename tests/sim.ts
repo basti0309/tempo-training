@@ -22,7 +22,7 @@ export interface Seg { d: number; a: number; b: number }
 
 /** Fortschritt p(t): 1 = Ende der Konzentrik */
 export function timeline(ex: ExerciseId, reps: Truth[], tail: Seg[] = []) {
-  const eccFirst = ex !== 'pullup' && ex !== 'row'
+  const eccFirst = ex !== 'pullup' && ex !== 'row' && ex !== 'press'
   const lift = (r: Truth, a: number, b: number): Seg[] => {
     if (!r.stick) return [{ d: r.con, a, b }]
     const m = a + 0.45 * (b - a), m2 = a + 0.52 * (b - a), h = (r.con * (1 - r.stick)) / 2
@@ -57,6 +57,7 @@ function body(ex: ExerciseId, p: number): Record<number, V> {
     if (ex === 'pushup') { sh = [0.2 * s, 0.14 + 0.4 * p, 0.6]; wr = [0.3 * s, 0.03, 0.55]; ank = [0.1 * s, 0.08, -0.8]; hip = [0.12 * s, 0.12 + 0.25 * p, 0.05]; elDir = [s, 0, -0.6]; knDir = [0, -1, 0] }
     else if (ex === 'bench') { sh = [0.2 * s, 0.5, 0.5]; wr = [0.32 * s, 0.65 + 0.38 * p, 0.45]; hip = [0.12 * s, 0.5, 0]; ank = [0.25 * s, 0.08, -0.5]; elDir = [s, -0.5, -0.4]; knDir = [0, 1, 0] }
     else if (ex === 'pullup') { sh = [0.2 * s, 1.68 + 0.5 * p, 0]; wr = [0.35 * s, 2.25, 0]; hip = [0.12 * s, sh[1] - 0.5, 0]; ank = [0.1 * s, sh[1] - 1.35, -0.1]; elDir = [s, -0.4, 0.3]; knDir = [0, 0, 1] }
+    else if (ex === 'press') { sh = [0.2 * s, 1.43 + 0.05 * p, 0]; wr = [0.27 * s, 1.45 + 0.53 * p, 0.2 - 0.18 * p]; hip = [0.12 * s, 0.92, 0]; ank = [0.14 * s, 0.08, 0]; elDir = [0.4 * s, -1, 0.5]; knDir = [0, 0, 1] }
     else if (ex === 'row') { sh = [0.2 * s, 1.12, 0.35]; wr = [0.28 * s, 0.6 + 0.4 * p, 0.3]; hip = [0.12 * s, 0.9, -0.1]; ank = [0.12 * s, 0.08, 0]; elDir = [s * 0.5, 0.3, -1]; knDir = [0, 0, 1] }
     else { sh = [0.2 * s, 0.95 + 0.48 * p, 0.05]; hip = [0.12 * s, 0.42 + 0.5 * p, -0.3 * (1 - p)]; wr = [0.25 * s, sh[1] + 0.02, 0.2]; ank = [0.18 * s, 0.08, 0]; elDir = [0, 0.2, 1]; knDir = [0.4 * s, 0, 1] }
     o[11 + side] = sh; o[15 + side] = wr; o[23 + side] = hip; o[27 + side] = ank
@@ -83,7 +84,7 @@ export function simulate(ex: ExerciseId, reps: Truth[], cam: Cam): PoseFrame[] {
   const base = timeline(ex, reps, cam.tail), E = cam.enter ? ENTER : 0, stand = standing()
   const tl = { total: base.total + 2 * E + (cam.walkUp ? 3 : 0) }, fps = cam.fps ?? 30, dist = cam.dist ?? 3
   const az = (cam.az * Math.PI) / 180, el = (cam.el * Math.PI) / 180, ro = ((cam.roll ?? 0) * Math.PI) / 180
-  const c0: V = [0, cam.aim ?? (ex === 'pullup' ? 1.5 : ex === 'frontsquat' || ex === 'row' ? 0.9 : 0.5), 0]
+  const c0: V = [0, cam.aim ?? (ex === 'pullup' ? 1.5 : ex === 'press' ? 1.2 : ex === 'frontsquat' || ex === 'row' ? 0.9 : 0.5), 0]
   const out: PoseFrame[] = []
   let gap = 0
   // Rauschen ist zeitlich korreliert, wie bei echten Posenmodellen

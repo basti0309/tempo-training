@@ -205,12 +205,29 @@ function trim(s: Signal, a: number, b: number, { lo, hi }: Levels): { a: number;
   return { a, b, through }
 }
 
-function phasesOf(s: Signal, delta: number, levels?: Levels): Phase[] {
+/**
+ * Greifen und Ausgangsposition einnehmen gehen oft in dieselbe Richtung wie die erste Wiederholung.
+ * Solange der übliche Bereich unbekannt ist, beginnt sie nach der letzten langen Ruhe auf dem Weg.
+ */
+function afterRest(s: Signal, a: number, b: number): number {
+  const rom = s.y[b] - s.y[a], long = Math.round(1 * RATE)
+  if (rom <= 0) return a
+  let still = 0, from = a
+  for (let i = a; i <= b; i++) {
+    if (Math.abs(s.v[i]) < 0.12 * rom) { still++; continue }
+    const w = (s.y[i] - s.y[a]) / rom
+    if (still >= long && w > 0.1 && w < 0.85) from = i
+    still = 0
+  }
+  return from
+}
+
+function phasesOf(s: Signal, delta: number, levels?: Levels, settle = false): Phase[] {
   const tp = turningPoints(s.y, delta)
   const out: Phase[] = []
   for (let i = 1; i < tp.length; i++) {
     const p0 = tp[i - 1].i, p1 = tp[i].i
-    const { a, b, through } = levels ? trim(s, p0, p1, levels) : { a: p0, b: p1, through: false }
+    const { a, b, through } = levels ? trim(s, p0, p1, levels) : { a: settle ? afterRest(s, p0, p1) : p0, b: p1, through: false }
     if (b > a) out.push({ ...makePhase(s, a, b, i === tp.length - 1 && b === p1), through })
   }
   return out
@@ -237,12 +254,13 @@ function consistent(con: Phase[]): Phase[] {
 export function analyzeChannel(def: ChannelDef, ex: Exercise, frames: PoseFrame[], size: number): ChannelResult | null {
   const s = buildSignal(frames.map((f) => f.t), frames.map((f) => def.value(f, size)))
   if (!s) return null
-  let ph = phasesOf(s, def.minAmp * 0.6)
-  const first = consistent(ph.filter((p) => p.dir > 0 && p.rom >= def.minAmp))
+  let ph = phasesOf(s, def.minAmp * 0.6, undefined, ex.order === 'concentric-first')
+  // Vor dem Gruppieren prüfen, sonst verdrängt etwa der Griff zur Stange die erste echte Wiederholung
+  const first = consistent(ph.filter((p) => p.dir > 0 && p.rom >= def.minAmp && reaches(ex, frames, size, p.end)))
   if (first.length >= 2) ph = phasesOf(s, Math.max(def.minAmp * 0.6, 0.35 * median(first.map((p) => p.rom))), { lo: median(first.map((p) => p.from)), hi: median(first.map((p) => p.to)) })
   const eccFirst = ex.order === 'eccentric-first'
   const candidates = ph.filter((p, i) => {
-    if (p.dir < 0 || p.rom < def.minAmp || p.through) return false
+    if (p.dir < 0 || p.rom < def.minAmp || p.through || !reaches(ex, frames, size, p.end)) return false
     if (!eccFirst) return true
     const before = ph[i - 1]
     return !!before && before.rom >= 0.6 * p.rom
@@ -303,6 +321,15 @@ function anchored(ex: Exercise, frames: PoseFrame[], size: number, spans: [numbe
     spans.forEach((_, k) => { if (known[k] > 0 && bad[k] === known[k]) ok[k] = false })
   }
   return ok
+}
+
+/** Verwirft Bewegungen, die nicht bis über den verlangten Punkt reichen. Ohne Sicht darauf zählen sie. */
+function reaches(ex: Exercise, frames: PoseFrame[], size: number, t: number): boolean {
+  const gaps = (ex.above ?? []).flatMap(([i, ref]) => {
+    const a = anchorAt(frames, i, t), b = anchorAt(frames, ref, t)
+    return a && b ? [(b[1] - a[1]) / size] : []
+  })
+  return !gaps.length || Math.max(...gaps) > 0.12
 }
 
 interface Vote { c: ChannelResult; i: number }

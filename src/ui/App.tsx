@@ -63,7 +63,7 @@ export function App() {
       <div className="rir" role="radiogroup" aria-labelledby="target">
         {[null, 0, 1, 2, 3, 4].map((n) => <button key={String(n)} role="radio" aria-checked={s.targetRir === n} onClick={() => set('targetRir', n)}>{n ?? 'Aus'}</button>)}
       </div>
-      <p className="muted small">{ruleText(rule, s.targetRir)}</p>
+      <p className="muted small">{ruleText(rule, s.targetRir)}{rule && ' Jede Wiederholung unter 70 % Tempo sagt sie mit ihrem Wert an.'}</p>
       <button className="primary" onClick={() => { unlockAudio(); setScreen({ name: 'live' }) }}>Satz starten</button>
       <label className="filebtn">Video auswerten
         <input id="file" type="file" accept="video/*" onChange={(e) => { const f = e.target.files?.[0]; if (f) setScreen({ name: 'video', file: f }) }} />

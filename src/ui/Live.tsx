@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { analyzeSet } from '../core/analyze'
 import { exerciseById } from '../core/exercises'
-import { Announcer, type StopRule } from '../core/fatigue'
+import { Announcer, spoken, type StopRule } from '../core/fatigue'
 import { MotionMeter, type Move } from '../core/motion'
 import type { PoseFrame, SetAnalysis } from '../core/types'
 import { drawSkeleton, PoseTracker } from '../pose/tracker'
@@ -45,6 +45,7 @@ export function Live({ settings, rule, onDone, onCancel }: { settings: Settings;
   useEffect(() => {
     let alive = true, stream: MediaStream | null = null, tracker: PoseTracker | null = null, lock: WakeLockSentinel | null = null
     let handle = 0, lastAnalysis = 0, lastInfo = 0, repCount = 0, lastRepAt = 0, seenSince = 0, lostSince = 0, greeted = false, latest: SetAnalysis | null = null,  prev = 0, dtAvg = 33
+    let saidRep = 0
     const motion = new MotionMeter(), announcer = rule && new Announcer(rule)
     const ex = exerciseById(settings.exerciseId), v = video.current!
     const keepAwake = async () => { try { lock = await navigator.wakeLock?.request('screen') } catch { /* Energiesparmodus */ } }
@@ -84,10 +85,13 @@ export function Live({ settings, rule, onDone, onCancel }: { settings: Settings;
       const isNew = a.reps.length > repCount
       if (isNew) lastRepAt = t
       // Direkt nach der Wiederholung. Die Ansage ersetzt deren Ton.
-      const kind = announcer?.update(a.reps.map((r) => r.conRel)) ?? null
+      const tempo = a.reps.map((r) => r.conRel), kind = announcer?.update(tempo) ?? null
       if (announcer) setAlert(announcer.active ? announcer.last : null)
-      if (kind) sound[kind]()
-      else if (isNew) sound.rep()
+      // Jede Wiederholung wird höchstens einmal mit ihrem Wert angesagt, auch wenn die Zählung kurz schwankt
+      const text = announcer && a.reps.length ? spoken(tempo, kind) : null, fresh = a.reps.length > saidRep
+      if (kind) sound[kind](text!)
+      else if (isNew) sound.rep(fresh ? text : null)
+      saidRep = Math.max(saidRep, a.reps.length)
       repCount = a.reps.length; latest = a
       setLive(a)
       const next = repCount > 0 ? 'running' : 'waiting'
