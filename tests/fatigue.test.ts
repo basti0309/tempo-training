@@ -59,3 +59,24 @@ test('ein früher Hinweis mit anschließender Erholung verändert die gelernte S
   const set = (tempo: number[]): PastSet => ({ exerciseId: 'pushup', tempo, reps: tempo.length, feltRir: 0, toFailure: false })
   expect(learn([1, 2, 3].map(() => set(dip)), 'pushup', 1).at).toBeCloseTo(learn([1, 2, 3].map(() => set(calm)), 'pushup', 1).at!, 5)
 })
+
+test('Einbruch auf 71 %, dann 86 und 93 %: Hinweis verschwindet und kommt am Ende erneut', () => {
+  const v = [...Array(11).fill(1), .8, .71, .86, .93, .92, .8, .7], a = new Announcer(none)
+  const at: number[] = [], active: boolean[] = []
+  for (let i = 1; i <= v.length; i++) { if (a.update(v.slice(0, i))) at.push(i); active[i] = a.active }
+  expect(at).toEqual([13, 18])
+  expect(active.slice(13, 17)).toEqual([true, true, false, false])
+})
+
+test('stetige Ermüdung führt trotz Schwankung selten zu mehreren Ansagen', () => {
+  const { n } = rng(11), N = 3000
+  let multi = 0
+  for (let k = 0; k < N; k++) {
+    const v = [...Array(10).fill(1), .9, .82, .75, .68, .6, .5].map((x) => x * Math.exp(0.08 * n())), a = new Announcer(none)
+    let c = 0
+    for (let i = 1; i <= v.length; i++) if (a.update(v.slice(0, i))) c++
+    if (c > 1) multi++
+  }
+  console.log(`MEHRFACH ${(100 * multi / N).toFixed(1)} %`)
+  expect(multi / N).toBeLessThan(0.05)
+})

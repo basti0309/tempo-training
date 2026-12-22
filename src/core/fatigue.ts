@@ -84,12 +84,12 @@ export function signal(v: number[], rule: StopRule): Signal {
   return s.clear && s.drop >= rule.at ? 'stop' : null
 }
 
-/** Wieder im eigenen Rhythmus: die letzten beiden Wiederholungen liegen nahe am gehaltenen Tempo. */
+/** Wieder gefangen: zwei Wiederholungen nacheinander sind nicht mehr deutlich langsamer, eine davon ist nahe am Rhythmus. */
 export function recovered(v: number[]): boolean {
   const n = v.length
   if (n < MIN_REPS) return false
-  const ref = heldTempo(v.slice(0, n - 1))
-  return Math.max(1 - v[n - 1] / ref, 1 - v[n - 2] / ref) < MIN_DROP / 2
+  const ref = heldTempo(v.slice(0, n - 1)), a = 1 - v[n - 1] / ref, b = 1 - v[n - 2] / ref
+  return Math.max(a, b) < MIN_DROP && Math.min(a, b) < MIN_DROP / 2
 }
 
 /** Sagt einmal an und wird erst wieder scharf, wenn man sich gefangen hat. */
