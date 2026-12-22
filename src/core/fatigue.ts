@@ -83,3 +83,32 @@ export function signal(v: number[], rule: StopRule): Signal {
   const s = slowdown(v, Math.max(LEARNED_MIN, Math.min(MIN_DROP, rule.at)))
   return s.clear && s.drop >= rule.at ? 'stop' : null
 }
+
+/** Wieder im eigenen Rhythmus: die letzten beiden Wiederholungen liegen nahe am gehaltenen Tempo. */
+export function recovered(v: number[]): boolean {
+  const n = v.length
+  if (n < MIN_REPS) return false
+  const ref = heldTempo(v.slice(0, n - 1))
+  return Math.max(1 - v[n - 1] / ref, 1 - v[n - 2] / ref) < MIN_DROP / 2
+}
+
+/** Sagt einmal an und wird erst wieder scharf, wenn man sich gefangen hat. */
+export class Announcer {
+  /** Letzte Ansage des Satzes. Dient nur dem Protokoll, gelernt wird daraus nicht. */
+  last: { kind: 'stop' | 'slower'; rep: number } | null = null
+  /** Ansage gilt noch */
+  active = false
+  constructor(private rule: StopRule) {}
+
+  update(v: number[]): Signal {
+    if (this.active) {
+      if (v.length > this.last!.rep + 1 && recovered(v)) this.active = false
+      return null
+    }
+    // Dieselbe Wiederholung wird live mehrfach ausgewertet
+    if (this.last && v.length <= this.last.rep) return null
+    const kind = signal(v, this.rule)
+    if (kind) { this.last = { kind, rep: v.length }; this.active = true }
+    return kind
+  }
+}

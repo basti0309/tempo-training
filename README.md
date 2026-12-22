@@ -18,6 +18,7 @@ Stand: Messprototyp mit erster Ansage. Die Stoppregel ist nur in der Simulation 
 
 * Bezug ist das eigene Tempo im Satz (höchstes über drei Wiederholungen gehaltenes), maximales Tempo ist keine Voraussetzung.
 * Deutlich langsamer heißt: mehr als die eigene Schwankung in diesem Satz, mindestens 18 %, und in zwei Wiederholungen nacheinander oder einmal sehr stark.
+* Fängt man sich wieder, wird die Ansage erneut scharf. Der Zeitpunkt der Ansage fließt nicht in das Lernen ein.
 * Mit weniger als drei passenden Sätzen einer Übung meldet die App nur diese Verlangsamung.
 * Danach stoppt sie bei der Verlangsamung, bei der bisher laut Bestätigung das Ziel RIR erreicht war (Median der letzten acht passenden Sätze).
 

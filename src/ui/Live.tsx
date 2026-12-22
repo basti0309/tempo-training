@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { analyzeSet } from '../core/analyze'
 import { exerciseById } from '../core/exercises'
-import { signal, type StopRule } from '../core/fatigue'
+import { Announcer, type StopRule } from '../core/fatigue'
 import { MotionMeter, type Move } from '../core/motion'
 import type { PoseFrame, SetAnalysis } from '../core/types'
 import { drawSkeleton, PoseTracker } from '../pose/tracker'
@@ -44,14 +44,14 @@ export function Live({ settings, rule, onDone, onCancel }: { settings: Settings;
 
   useEffect(() => {
     let alive = true, stream: MediaStream | null = null, tracker: PoseTracker | null = null, lock: WakeLockSentinel | null = null
-    let handle = 0, lastAnalysis = 0, lastInfo = 0, repCount = 0, lastRepAt = 0, seenSince = 0, lostSince = 0, greeted = false, latest: SetAnalysis | null = null, fired: Fired | null = null, prev = 0, dtAvg = 33
-    const motion = new MotionMeter()
+    let handle = 0, lastAnalysis = 0, lastInfo = 0, repCount = 0, lastRepAt = 0, seenSince = 0, lostSince = 0, greeted = false, latest: SetAnalysis | null = null,  prev = 0, dtAvg = 33
+    const motion = new MotionMeter(), announcer = rule && new Announcer(rule)
     const ex = exerciseById(settings.exerciseId), v = video.current!
     const keepAwake = async () => { try { lock = await navigator.wakeLock?.request('screen') } catch { /* Energiesparmodus */ } }
 
     finish.current = () => {
       if (!alive || stage.current !== 'running') return
-      stage.current = 'loading'; sound.end(); onDone(frames.current, latest, fired)
+      stage.current = 'loading'; sound.end(); onDone(frames.current, latest, announcer?.last ?? null)
     }
     const visibility = () => {
       if (document.hidden) finish.current()
@@ -83,9 +83,10 @@ export function Live({ settings, rule, onDone, onCancel }: { settings: Settings;
       const a = analyzeSet(ex, frames.current, { live: true })
       const isNew = a.reps.length > repCount
       if (isNew) lastRepAt = t
-      // Eine Ansage je Satz, direkt nach der Wiederholung. Sie ersetzt deren Ton.
-      const kind = rule && !fired && a.reps.length ? signal(a.reps.map((r) => r.conRel), rule) : null
-      if (kind) { fired = { kind, rep: a.reps.length }; sound[kind](); setAlert(fired) }
+      // Direkt nach der Wiederholung. Die Ansage ersetzt deren Ton.
+      const kind = announcer?.update(a.reps.map((r) => r.conRel)) ?? null
+      if (announcer) setAlert(announcer.active ? announcer.last : null)
+      if (kind) sound[kind]()
       else if (isNew) sound.rep()
       repCount = a.reps.length; latest = a
       setLive(a)

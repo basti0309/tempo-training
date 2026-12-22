@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { learn, signal, slowdown, type PastSet } from '../src/core/fatigue'
+import { Announcer, learn, signal, slowdown, type PastSet } from '../src/core/fatigue'
 import { rng } from './sim'
 
 const none = { at: null, sets: 0 }
@@ -43,4 +43,19 @@ test('lernt die Schwelle je Ziel und bleibt ohne genug Sätze vorsichtig', () =>
   // Sätze mit mehr Reserve als das Ziel oder mit verpassten Wiederholungen zählen nicht
   expect(learn([set(3), set(4), { ...set(0), reps: 12 }], 'pushup', 2).sets).toBe(0)
   expect(slowdown(shape.slice(0, 3)).clear).toBe(false)
+})
+
+test('nach einer Erholung wird erneut angesagt, dazwischen nicht wiederholt', () => {
+  const v = [1, 1, 1, .98, 1, .72, .68, .97, 1, .98, 1, .7, .6, .5], a = new Announcer(none)
+  const at: number[] = [], shown: number[] = []
+  for (let i = 1; i <= v.length; i++) for (let k = 0; k < 3; k++) { if (a.update(v.slice(0, i))) at.push(i); if (k === 2 && a.active) shown.push(i) }
+  expect(at).toEqual([7, 13])
+  expect(shown).toEqual([7, 8, 13, 14])
+  expect(a.last).toEqual({ kind: 'slower', rep: 13 })
+})
+
+test('ein früher Hinweis mit anschließender Erholung verändert die gelernte Schwelle nicht', () => {
+  const end = [.95, .85, .7, .55], calm = [...Array(12).fill(1), ...end], dip = [...Array(6).fill(1), .7, .7, 1, 1, 1, 1, ...end]
+  const set = (tempo: number[]): PastSet => ({ exerciseId: 'pushup', tempo, reps: tempo.length, feltRir: 0, toFailure: false })
+  expect(learn([1, 2, 3].map(() => set(dip)), 'pushup', 1).at).toBeCloseTo(learn([1, 2, 3].map(() => set(calm)), 'pushup', 1).at!, 5)
 })
