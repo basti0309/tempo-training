@@ -12,7 +12,7 @@ const MIN_DROP = 0.12
 export const READABLE = 0.15
 /** Eine einzelne Wiederholung muss um so viel stärker abfallen als eine bestätigte */
 const SINGLE = 0.2
-export const MIN_REPS = 4
+export const MIN_REPS = 3
 /** So viele passende Sätze braucht die Ansage nach RIR */
 export const NEEDED = 3
 /** Unter diesem Tempo wird der Wert jeder Wiederholung angesagt */

@@ -19,6 +19,12 @@ const V_EDGE = 0.1
 const REST = 0.3
 /** So lange muss die Endposition gehalten werden, bis die laufende Wiederholung zählt */
 const HOLD = 0.12
+/** Solange die Hand in dieser Zeit noch um mehr als diesen Anteil des Wegs weiterkriecht, läuft die Wiederholung */
+const CREEP_T = 0.3, CREEP = 0.02
+/** Ab diesem Anteil des üblichen Umfangs gilt die laufende Wiederholung als oben angekommen */
+const TOP = 0.9
+/** Geht es um diesen Anteil des Wegs wieder zurück, ist sie sicher beendet */
+const BACK = 0.06
 
 export interface Phase {
   dir: 1 | -1
@@ -29,6 +35,11 @@ export interface Phase {
   to: number
   coverage: number
   done: boolean
+  /** Am Ende der Aufnahme noch langsam unterwegs */
+  creeping: boolean
+  /** Weg, den es seit dem Ende schon wieder zurückgeht, und Sekunden seit dem Ende */
+  fell: number
+  idle: number
   /** Dauer der mittleren 80 % des Wegs. Rauscht deutlich weniger als die Gesamtdauer und trägt den Tempovergleich. */
   core: number
   /** Läuft ohne Halt durch den Bewegungsbereich, etwa beim Aufstehen */
@@ -49,7 +60,7 @@ export const median = (a: number[]) => {
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2
 }
 
-export function bodySize(frames: PoseFrame[]): number {
+function bodySize(frames: PoseFrame[]): number {
   const sizes: number[] = []
   for (const f of frames) {
     if (!f.lm) continue
@@ -66,6 +77,23 @@ export function bodySize(frames: PoseFrame[]): number {
 
 interface Signal { t0: number; y: Float64Array; v: Float64Array; ok: Uint8Array; noise: number; coverage: number }
 
+/** Halbe Fensterbreite in Bildern und Mindestsprung als Anteil der Spannweite */
+const JUMP_WIN = 5, JUMP = 0.12
+
+/**
+ * Ist ein Punkt kurz verdeckt, springt er für einzelne Bilder weg. Solche Werte liegen weit neben ihren Nachbarn
+ * und werden ersetzt. Eine echte Bewegung bleibt unberührt, weil der mittlere Wert dort auf der Linie liegt.
+ */
+function despike(x: number[]): number[] {
+  const sorted = [...x].sort((a, b) => a - b), q = (p: number) => sorted[Math.round(p * (sorted.length - 1))]
+  const lim = JUMP * (q(0.95) - q(0.05))
+  return x.map((v, i) => {
+    if (i === 0 || i === x.length - 1) return v
+    const k = Math.min(JUMP_WIN, i, x.length - 1 - i), m = median(x.slice(i - k, i + k + 1))
+    return Math.abs(v - m) > lim ? m : v
+  })
+}
+
 /** Gleichmäßig abtasten, Ausreißer entfernen, glätten ohne Zeitversatz. */
 export function buildSignal(t: number[], x: (number | null)[]): Signal | null {
   const kt: number[] = [], kx: number[] = []
@@ -75,7 +103,8 @@ export function buildSignal(t: number[], x: (number | null)[]): Signal | null {
     kt.push(t[i]); kx.push(v)
   }
   if (kt.length < 8) return null
-  const mx = kx.map((v, i) => (i === 0 || i === kx.length - 1 ? v : median([kx[i - 1], v, kx[i + 1]])))
+  const cx = despike(kx)
+  const mx = cx.map((v, i) => (i === 0 || i === cx.length - 1 ? v : median([cx[i - 1], v, cx[i + 1]])))
   const t0 = t[0], n = Math.floor((t[t.length - 1] - t0) * RATE) + 1
   const raw = new Float64Array(n), ok = new Uint8Array(n)
   let j = 0, covered = 0
@@ -143,14 +172,10 @@ function makePhase(s: Signal, a: number, b: number, last: boolean): Phase {
   // Nach außen gehen, bis die Endposition erreicht ist oder die Bewegung wirklich ruht.
   // Ein einzelner langsamer Moment reicht nicht, sonst würden zähe Wiederholungen zu kurz gemessen.
   const rest = Math.round(REST * RATE)
-  for (let still = 0; p > a; p--) {
-    if (dir * s.v[p] > thr) still = 0
-    else if (way(p) <= 0.03 || ++still >= rest) { p += Math.max(0, still - 1); break }
-  }
-  for (let still = 0; q < b; q++) {
-    if (dir * s.v[q] > thr) still = 0
-    else if (way(q) >= 0.97 || ++still >= rest) { q -= Math.max(0, still - 1); break }
-  }
+  // Ruhe heißt: über 0,3 s kaum Weg. Das Zittern eines Punkts zählt nicht als Bewegung.
+  const moves = (i: number, j: number) => dir * (s.y[Math.min(b, j)] - s.y[Math.max(a, i)]) > (thr * (j - i)) / RATE
+  while (p > a && (dir * s.v[p] > thr || (way(p) > 0.03 && moves(p - rest, p)))) p--
+  while (q < b && (dir * s.v[q] > thr || (way(q) < 0.97 && moves(q, q + rest)))) q++
   const cross = (level: number, i: number) => {
     const y1 = dir * (s.y[i] - s.y[a]), y0 = dir * (s.y[i - 1] - s.y[a])
     return y1 === y0 ? i : i - (y1 - level * rom) / (y1 - y0)
@@ -162,12 +187,15 @@ function makePhase(s: Signal, a: number, b: number, last: boolean): Phase {
   const core = Math.max(1 / RATE, (cross(0.9, hi) - cross(0.1, lo)) / RATE)
   let c = 0
   for (let i = p; i <= q; i++) c += s.ok[i]
-  const end = s.y.length - 1
+  const end = s.y.length - 1, back = dir * (s.y[b] - s.y[end]) > BACK * rom
   return {
     dir, rom, core, from: s.y[a], to: s.y[b],
     start: s.t0 + p / RATE, end: s.t0 + q / RATE,
     coverage: c / (q - p + 1),
     done: !last || end - q >= HOLD * RATE,
+    creeping: last && !back && dir * (s.y[end] - s.y[Math.max(a, end - Math.round(CREEP_T * RATE))]) >= CREEP * rom,
+    fell: dir * (s.y[b] - s.y[end]),
+    idle: (end - q) / RATE,
   }
 }
 
@@ -206,20 +234,17 @@ function trim(s: Signal, a: number, b: number, { lo, hi }: Levels): { a: number;
 }
 
 /**
- * Greifen und Ausgangsposition einnehmen gehen oft in dieselbe Richtung wie die erste Wiederholung.
- * Solange der übliche Bereich unbekannt ist, beginnt sie nach der letzten langen Ruhe auf dem Weg.
+ * Greifen, Herausheben und Ausgangsposition gehen oft in dieselbe Richtung wie die erste Wiederholung.
+ * Sie beginnt dann erst nach der letzten Ruhe auf dem Weg. Ruhe heißt: über secs Sekunden kaum Weg.
  */
-function afterRest(s: Signal, a: number, b: number): number {
-  const rom = s.y[b] - s.y[a], long = Math.round(1 * RATE)
+function afterRest(s: Signal, a: number, b: number, secs: number, upTo: number): number {
+  const rom = s.y[b] - s.y[a], win = Math.round(secs * RATE)
   if (rom <= 0) return a
-  let still = 0, from = a
-  for (let i = a; i <= b; i++) {
-    if (Math.abs(s.v[i]) < 0.12 * rom) { still++; continue }
+  for (let i = b; i - win > a; i--) {
     const w = (s.y[i] - s.y[a]) / rom
-    if (still >= long && w > 0.1 && w < 0.85) from = i
-    still = 0
+    if (w < upTo && w > 0.03 && Math.abs(s.y[i] - s.y[i - win]) < 0.12 * secs * rom) return i
   }
-  return from
+  return a
 }
 
 function phasesOf(s: Signal, delta: number, levels?: Levels, settle = false): Phase[] {
@@ -227,7 +252,13 @@ function phasesOf(s: Signal, delta: number, levels?: Levels, settle = false): Ph
   const out: Phase[] = []
   for (let i = 1; i < tp.length; i++) {
     const p0 = tp[i - 1].i, p1 = tp[i].i
-    const { a, b, through } = levels ? trim(s, p0, p1, levels) : { a: settle ? afterRest(s, p0, p1) : p0, b: p1, through: false }
+    let { a, b, through } = levels ? trim(s, p0, p1, levels) : { a: p0, b: p1, through: false }
+    if (settle) {
+      // Solange der übliche Bereich unbekannt ist, zählt nur eine lange Ruhe. Danach genügt eine kurze nahe der
+      // Startposition, aber nur ohne vollständiges Ablassen davor: Mitten im Satz wäre es eine zähe Wiederholung.
+      if (!levels) a = afterRest(s, a, b, 1, 0.85)
+      else if (i === 1 || s.y[tp[i - 2].i] - s.y[p0] < 0.6 * (levels.hi - levels.lo)) a = afterRest(s, a, b, 0.4, 0.35)
+    }
     if (b > a) out.push({ ...makePhase(s, a, b, i === tp.length - 1 && b === p1), through })
   }
   return out
@@ -240,7 +271,8 @@ function consistent(con: Phase[]): Phase[] {
     const g = con.filter((p) =>
       p.rom > 0.6 * r.rom && p.rom < 1.5 * r.rom &&
       Math.abs(p.to - r.to) < 0.4 * r.rom && Math.abs(p.from - r.from) < 0.5 * r.rom)
-    if (g.length >= best.length) best = g
+    // Bei Gleichstand gilt die spätere, aber keine, die gerade erst beginnt
+    if (g.length > best.length || (g.length === best.length && r.done)) best = g
   }
   if (best.length < 3) return best
   // Die letzte Wiederholung vor dem Versagen hat oft weniger Umfang. Sie zählt, wenn sie unten normal beginnt und zäh ist.
@@ -251,13 +283,13 @@ function consistent(con: Phase[]): Phase[] {
   return best
 }
 
-export function analyzeChannel(def: ChannelDef, ex: Exercise, frames: PoseFrame[], size: number): ChannelResult | null {
+export function analyzeChannel(def: ChannelDef, ex: Exercise, frames: PoseFrame[], size: number, live = false): ChannelResult | null {
   const s = buildSignal(frames.map((f) => f.t), frames.map((f) => def.value(f, size)))
   if (!s) return null
   let ph = phasesOf(s, def.minAmp * 0.6, undefined, ex.order === 'concentric-first')
   // Vor dem Gruppieren prüfen, sonst verdrängt etwa der Griff zur Stange die erste echte Wiederholung
   const first = consistent(ph.filter((p) => p.dir > 0 && p.rom >= def.minAmp && reaches(ex, frames, size, p.end)))
-  if (first.length >= 2) ph = phasesOf(s, Math.max(def.minAmp * 0.6, 0.35 * median(first.map((p) => p.rom))), { lo: median(first.map((p) => p.from)), hi: median(first.map((p) => p.to)) })
+  if (first.length >= 2) ph = phasesOf(s, Math.max(def.minAmp * 0.6, 0.35 * median(first.map((p) => p.rom))), { lo: median(first.map((p) => p.from)), hi: median(first.map((p) => p.to)) }, ex.order === 'concentric-first')
   const eccFirst = ex.order === 'eccentric-first'
   const candidates = ph.filter((p, i) => {
     if (p.dir < 0 || p.rom < def.minAmp || p.through || !reaches(ex, frames, size, p.end)) return false
@@ -266,10 +298,12 @@ export function analyzeChannel(def: ChannelDef, ex: Exercise, frames: PoseFrame[
     return !!before && before.rom >= 0.6 * p.rom
   })
   const con = consistent(candidates)
-  if (con.length) {
-    // Die laufende Wiederholung zählt erst, wenn sie fast den üblichen Umfang erreicht hat
-    const l = con[con.length - 1]
-    if (l.rom < 0.75 * median(con.map((p) => p.rom))) l.done = l.done && l !== ph[ph.length - 1]
+  const l = con[con.length - 1]
+  if (live && l && l === ph[ph.length - 1]) {
+    // Die laufende Wiederholung zählt erst oben oder wenn es wieder abwärts geht. Hängt sie auf dem Weg fest, ist sie nicht fertig.
+    const usual = median(con.slice(0, -1).map((p) => p.rom)), short = con.length > 1 && l.rom < TOP * usual
+    // Bei verkürztem Weg könnte ein Zittern wie der Rückweg aussehen, deshalb zählt dort erst ein deutlicher
+    if (l.creeping || (short && l.fell < 2 * BACK * usual && l.idle < 4)) l.done = false
   }
   const ecc = con.map((p) => ph[ph.indexOf(p) + (eccFirst ? -1 : 1)] ?? null)
   const rom = median(con.map((p) => p.rom)) || 0
@@ -340,7 +374,7 @@ export function analyzeSet(ex: Exercise, frames: PoseFrame[], opts: { live?: boo
   const base = { fps: span > 0 ? (frames.length - 1) / span : 0, coverage: frames.length ? seen / frames.length : 0 }
   const size = bodySize(frames)
   const res = ex.channels
-    .map((d) => analyzeChannel(d, ex, frames, size))
+    .map((d) => analyzeChannel(d, ex, frames, size, opts.live))
     .filter((r): r is ChannelResult => !!r && r.score > 0.02)
     .sort((a, b) => b.score - a.score)
   if (!res.length) return { ...base, channels: [], reps: [], velocityLoss: null, quality: 'unbrauchbar' }

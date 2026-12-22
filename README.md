@@ -2,7 +2,7 @@
 
 Webapp, die mit der Smartphone Kamera die Dauer der konzentrischen und exzentrischen Phase misst. Ziel: aus dem Tempoverlust die Wiederholungen in Reserve (RIR) schätzen und den Satz rechtzeitig stoppen.
 
-Stand: Messprototyp mit erster Ansage. Die Stoppregel ist nur in der Simulation geprüft, Tests mit echten Sätzen stehen aus.
+Stand: Messprototyp mit erster Ansage. Zählung und Tempo sind an den ersten echten Sätzen von vier Übungen geprüft, die Stoppregel erst an wenigen.
 
 ## Entscheidungen
 

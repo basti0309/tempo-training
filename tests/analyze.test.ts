@@ -57,7 +57,8 @@ describe.each(EXERCISES)('$name', (ex) => {
     expect(at.length).toBe(8)
     const delay = at.map((t, i) => t - final.reps[i].conEnd)
     console.log('VERZUG', ex.id, delay.map((d) => d.toFixed(2)).join(' '))
-    expect(Math.max(...delay.slice(1))).toBeLessThan(0.7)
+    // Live wartet bewusst, bis die Wiederholung wirklich beendet ist
+    expect(Math.max(...delay.slice(1))).toBeLessThan(0.8)
   })
 })
 
@@ -139,3 +140,21 @@ test.each(EXERCISES.filter((e) => e.order === 'concentric-first'))('$name: Weg i
   // Bekannte Grenze: Aus einigen Winkeln erscheint die erste erst mit der zweiten. Beim Sprung an die Stange öfter.
   expect(missing.length, missing.join(' ')).toBeLessThanOrEqual(ex.id === 'pullup' ? 12 : 3)
 }, 15000)
+
+test.each(EXERCISES)('$name: zählt live nicht schon beim Hängenbleiben', (ex) => {
+  const set: Truth[] = [1, 1, 1, 1, 4].map((con, i) => ({ con, ecc: 1.4, pauseTop: 0.4, pauseBottom: 0.1, ...(i === 4 && { stick: 0.5 }) }))
+  const f = simulate(ex.id, set, { az: 60, el: 15, seed: 21 }), end = analyzeSet(ex, f).reps
+  expect(end.length).toBe(5)
+  const early = f.filter((x) => x.t < end[4].conEnd - 0.5 && x.t > end[4].conStart)
+  for (let i = 0; i < early.length; i += 6) expect(analyzeSet(ex, f.filter((x) => x.t <= early[i].t), { live: true }).reps.length).toBe(4)
+}, 20000)
+
+test('Schulterdrücken: springende Handpunkte verfälschen das Tempo nicht', () => {
+  const ex = exerciseById('press'), clean = simulate('press', Array.from({ length: 6 }, () => ({ con: 1.2, ecc: 1.4, pauseTop: 0.4, pauseBottom: 0.4 })), { az: 90, el: 5, seed: 4 })
+  const starts = analyzeSet(ex, clean).reps.map((r) => r.conStart)
+  // Kurz vor dem Hochdrücken ist die Hand verdeckt und der Punkt springt für zwei Bilder weit nach unten
+  const hit = clean.map((x) => x.lm && starts.some((t, i) => i % 2 === 0 && Math.abs(x.t - t + 0.05) < 0.035) ? { ...x, lm: x.lm.map((p, i) => (i === 15 || i === 16 ? { ...p, y: p.y + 0.12 } : p)) } : x)
+  const v = analyzeSet(ex, hit).reps.map((r) => r.conRel)
+  expect(v.length).toBe(6)
+  expect(Math.min(...v)).toBeGreaterThan(0.8)
+})

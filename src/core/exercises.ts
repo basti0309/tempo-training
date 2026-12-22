@@ -100,6 +100,9 @@ export const EXERCISES: Exercise[] = [
     channels: [
       heightChannel('wristL', 'Handhöhe links', L.wrist),
       heightChannel('wristR', 'Handhöhe rechts', R.wrist),
+      // Die Hände verdeckt oft die Scheibe oder der Kopf, die Ellenbogen bleiben meist frei
+      heightChannel('elbowHeightL', 'Ellenbogenhöhe links', L.elbow),
+      heightChannel('elbowHeightR', 'Ellenbogenhöhe rechts', R.elbow),
       relativeChannel('wristShoulderL', 'Hand zu Schulter links', L.wrist, L.shoulder),
       relativeChannel('wristShoulderR', 'Hand zu Schulter rechts', R.wrist, R.shoulder),
       ...elbow(1),

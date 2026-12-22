@@ -36,7 +36,7 @@ test('lernt die Schwelle je Ziel und bleibt ohne genug Sätze vorsichtig', () =>
   for (const target of [1, 2]) expect(stops(shape, learn(all, 'pushup', target).at)).toEqual([shape.length - target])
   // Sätze mit mehr Reserve als das Ziel oder mit verpassten Wiederholungen zählen nicht
   expect(learn([set(3), set(4), { ...set(0), reps: 12 }], 'pushup', 2).sets).toBe(0)
-  expect(slowdown(shape.slice(0, 3))).toBe(0)
+  expect(slowdown([1, .3])).toBe(0)
 })
 
 test('kurzer Einbruch mitten im Satz löst das gelernte Stopp nicht aus', () => {

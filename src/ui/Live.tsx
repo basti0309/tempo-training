@@ -46,7 +46,7 @@ export function Live({ settings, rule, onDone, onCancel }: { settings: Settings;
   useEffect(() => {
     let alive = true, stream: MediaStream | null = null, tracker: PoseTracker | null = null, lock: WakeLockSentinel | null = null
     let handle = 0, lastAnalysis = 0, lastInfo = 0, repCount = 0, lastRepAt = 0, seenSince = 0, lostSince = 0, greeted = false, latest: SetAnalysis | null = null,  prev = 0, dtAvg = 33
-    let saidRep = 0
+    let saidRep = 0, beeped = 0
     const motion = new MotionMeter(), announcer = rule && new Announcer(rule)
     const ex = exerciseById(settings.exerciseId), v = video.current!
     const keepAwake = async () => { try { lock = await navigator.wakeLock?.request('screen') } catch { /* Energiesparmodus */ } }
@@ -88,11 +88,17 @@ export function Live({ settings, rule, onDone, onCancel }: { settings: Settings;
       // Direkt nach der Wiederholung. Die Ansage ersetzt deren Ton.
       const tempo = a.reps.map((r) => r.conRel), stop = announcer?.update(tempo) ?? false
       setStopped(announcer?.active ?? false)
-      // Jede Wiederholung wird höchstens einmal mit ihrem Wert angesagt, auch wenn die Zählung kurz schwankt
-      const text = announcer && a.reps.length ? spoken(tempo, stop) : null, fresh = a.reps.length > saidRep
+      // Ton und Wert kommen je Wiederholung höchstens einmal, auch wenn die Zählung kurz schwankt.
+      // Der Wert darf nachkommen, falls sie sich erst danach als zäh herausstellt.
+      const n = a.reps.length, text = announcer && n ? spoken(tempo, stop) : null
+      if (n === 0) beeped = saidRep = 0
       if (stop) sound.stop(text!)
-      else if (isNew) sound.rep(fresh ? text : null)
-      saidRep = Math.max(saidRep, a.reps.length)
+      else {
+        if (n > beeped) sound.rep()
+        if (text && n > saidRep) sound.say(text)
+      }
+      beeped = Math.max(beeped, n)
+      if (text) saidRep = Math.max(saidRep, n)
       repCount = a.reps.length; latest = a
       setLive(a)
       const next = repCount > 0 ? 'running' : 'waiting'
