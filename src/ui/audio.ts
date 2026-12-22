@@ -24,7 +24,6 @@ function tone(freq: number, at: number, dur: number, gain = 0.5) {
 export const sound = {
   ready: () => { tone(523, 0, 0.12, 0.35); tone(784, 0.13, 0.2, 0.35) },
   stop: (text: string) => { for (const k of [0, 0.16, 0.32]) tone(1320, k, 0.14, 0.7); say(text) },
-  slower: (text: string) => { tone(740, 0, 0.16, 0.6); tone(550, 0.18, 0.25, 0.6); say(text) },
   rep: (text?: string | null) => { tone(990, 0, 0.12); if (text) say(text) },
   end: () => { tone(660, 0, 0.18); tone(440, 0.2, 0.35) },
 }

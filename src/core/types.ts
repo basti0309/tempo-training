@@ -44,7 +44,7 @@ export interface Rep {
   eccDur: number | null
   /** Bewegungsumfang relativ zum Median des Satzes, 1 = typisch */
   rom: number
-  /** Konzentrisches Tempo relativ zum gehaltenen Tempo des Satzes, 1 = eigener Rhythmus */
+  /** Konzentrisches Tempo relativ zur schnellsten Wiederholung des Satzes, 0 bis 1 */
   conRel: number
   eccRel: number | null
   /** 0 bis 1: Anteil sichtbarer Bilder und Übereinstimmung der Signale */
@@ -55,7 +55,7 @@ export interface SetAnalysis {
   /** Signale, die zur Messung beigetragen haben, bestes zuerst */
   channels: string[]
   reps: Rep[]
-  /** Tempoverlust der letzten gegenüber dem gehaltenen Tempo, 0 bis 1 */
+  /** Tempoverlust der letzten gegenüber der schnellsten Wiederholung, 0 bis 1 */
   velocityLoss: number | null
   quality: 'gut' | 'eingeschränkt' | 'unbrauchbar'
   fps: number

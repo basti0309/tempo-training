@@ -9,9 +9,9 @@ function summary(a: SetAnalysis): string {
   const n = a.reps.length
   if (n < 3 || a.velocityLoss === null) return 'Ab drei Wiederholungen zeigt die App, wie stark dein Tempo sinkt.'
   const p = Math.round(a.velocityLoss * 100)
-  if (p < 15 && Math.min(...a.reps.map((r) => r.conRel)) < 0.75) return 'Dein Tempo hat geschwankt, am Ende warst du wieder in deinem Rhythmus.'
+  if (p < 15 && Math.min(...a.reps.map((r) => r.conRel)) < 0.75) return 'Dein Tempo hat geschwankt, am Ende warst du wieder fast so schnell wie am besten.'
   if (p < 8) return 'Dein Tempo blieb bis zum Ende nahezu gleich.'
-  return `Deine letzte Wiederholung war ${p} % langsamer als dein Rhythmus in diesem Satz.`
+  return `Deine letzte Wiederholung war ${p} % langsamer als deine schnellste.`
 }
 
 const QUALITY = {
@@ -38,7 +38,7 @@ export function SetView({ exercise, weightKg, analysis: a }: { exercise: Exercis
           <button role="radio" aria-checked={unit === 'sekunden'} onClick={() => setUnit('sekunden')}>Sekunden</button>
         </div>
         <RepChart reps={a.reps} unit={unit} />
-        <p className="muted small">{unit === 'tempo' ? '100 % ist dein eigener Rhythmus: das höchste Tempo, das du über drei Wiederholungen gehalten hast.' : 'Lange Balken bedeuten langsame Bewegung.'}</p>
+        <p className="muted small">{unit === 'tempo' ? '100 % ist deine schnellste Wiederholung in diesem Satz.' : 'Lange Balken bedeuten langsame Bewegung.'}</p>
         <details><summary>Alle Werte</summary>
           <table><thead><tr><th>Wdh.</th><th>Konz.</th><th>Exz.</th><th>Tempo</th><th>Umfang</th></tr></thead>
             <tbody>{a.reps.map((r) => <tr key={r.n}><td>{r.n}{r.confidence < UNSURE ? ' (unsicher)' : ''}</td><td>{sec(r.conDur)}</td><td>{sec(r.eccDur)}</td><td>{pct(r.conRel)}</td><td>{pct(r.rom)}</td></tr>)}</tbody>

@@ -6,7 +6,7 @@
  * Jede Übung liefert mehrere Signale. Sie werden getrennt ausgewertet und stimmen dann ab.
  */
 import { BODY } from './exercises'
-import { heldTempo } from './fatigue'
+import { fastest } from './fatigue'
 import type { ChannelDef, Exercise, PoseFrame, Rep, SetAnalysis } from './types'
 
 const RATE = 60
@@ -415,7 +415,7 @@ export function analyzeSet(ex: Exercise, frames: PoseFrame[], opts: { live?: boo
       confidence: Math.max(0, Math.min(1, cov * (0.4 + 0.6 * conCore[i].agree) * Math.min(1, 0.5 + weight(g) / total / 2))),
     }
   })
-  const vMax = heldTempo(raw.map((r) => r.v)), eMax = heldTempo(raw.flatMap((r) => (r.ev ? [r.ev] : [])))
+  const vMax = fastest(raw.map((r) => r.v)), eMax = fastest(raw.flatMap((r) => (r.ev ? [r.ev] : [])))
   const reps: Rep[] = raw.map((r, i) => ({
     n: i + 1, conStart: r.lead.start, conEnd: r.lead.end, conDur: r.d, eccDur: r.e, rom: r.r,
     conRel: r.v / vMax, eccRel: r.ev === null ? null : r.ev / eMax, confidence: r.confidence,
@@ -429,9 +429,8 @@ export function analyzeSet(ex: Exercise, frames: PoseFrame[], opts: { live?: boo
 
 /** Entfernt Wiederholungen, die der Nutzer als falsch erkannt markiert hat, und rechnet Tempo und Umfang neu. */
 export function withoutReps(a: SetAnalysis, removed: ReadonlySet<number>): SetAnalysis {
-  if (!removed.size) return a
   const keep = a.reps.filter((r) => !removed.has(r.n))
-  const v = heldTempo(keep.map((r) => r.conRel)), e = heldTempo(keep.flatMap((r) => (r.eccRel ? [r.eccRel] : []))), rom = median(keep.map((r) => r.rom))
+  const v = fastest(keep.map((r) => r.conRel)), e = fastest(keep.flatMap((r) => (r.eccRel ? [r.eccRel] : []))), rom = median(keep.map((r) => r.rom))
   const reps = keep.map((r, i) => ({ ...r, n: i + 1, rom: r.rom / rom, conRel: r.conRel / v, eccRel: r.eccRel === null ? null : r.eccRel / e }))
   return { ...a, reps, velocityLoss: reps.length > 2 ? Math.max(0, 1 - reps[reps.length - 1].conRel) : null }
 }

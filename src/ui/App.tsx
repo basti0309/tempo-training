@@ -63,7 +63,7 @@ export function App() {
       <div className="rir" role="radiogroup" aria-labelledby="target">
         {[null, 0, 1, 2, 3, 4].map((n) => <button key={String(n)} role="radio" aria-checked={s.targetRir === n} onClick={() => set('targetRir', n)}>{n ?? 'Aus'}</button>)}
       </div>
-      <p className="muted small">{ruleText(rule, s.targetRir)}{rule && ' Jede Wiederholung unter 70 % Tempo sagt sie mit ihrem Wert an.'}</p>
+      <p className="muted small">{ruleText(rule, s.targetRir)}{rule && ' Jede Wiederholung unter 70 % deiner schnellsten hörst du mit ihrem Wert.'}</p>
       <button className="primary" onClick={() => { unlockAudio(); setScreen({ name: 'live' }) }}>Satz starten</button>
       <label className="filebtn">Video auswerten
         <input id="file" type="file" accept="video/*" onChange={(e) => { const f = e.target.files?.[0]; if (f) setScreen({ name: 'video', file: f }) }} />
@@ -84,9 +84,9 @@ export function App() {
 
 function ruleText(r: StopRule | null, target: number | null): string {
   if (!r) return 'Keine Ansage während des Satzes.'
-  if (r.at === null) return `Die App lernt dich noch kennen: ${r.sets} von ${NEEDED} passenden Sätzen. Dafür brauchst du bei dieser Übung Sätze mit ${target === 0 ? '0' : `höchstens ${target}`} in Reserve. Bis dahin sagt sie an, wenn du deutlich langsamer wirst.`
+  if (r.at === null) return `Die App lernt dich noch kennen: ${r.sets} von ${NEEDED} passenden Sätzen. Dafür brauchst du bei dieser Übung Sätze mit ${target === 0 ? '0' : `höchstens ${target}`} in Reserve. Bis dahin kommt kein Stopp.`
   if (r.at < READABLE) return `Bei ${target} in Reserve wirst du bisher kaum langsamer. Das Stopp kommt deshalb eher zu spät.`
-  return `Sagt Stopp, wenn du ${Math.round(r.at * 100)} % langsamer bist als dein Rhythmus. Gelernt aus ${r.sets} Sätzen.`
+  return `Sagt Stopp, wenn du ${Math.round(r.at * 100)} % langsamer bist als bei deiner schnellsten Wiederholung. Gelernt aus ${r.sets} Sätzen.`
 }
 
 async function shareExport() {

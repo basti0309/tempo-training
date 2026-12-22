@@ -18,6 +18,7 @@ const LEAD = 15
 const FALSE_START = 25
 const MOVE: Record<Move, string> = { up: 'Hoch', down: 'Runter', hold: 'Halten' }
 const s1 = (v: number) => v.toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+/** 'slower' kommt nur noch in älteren Sätzen vor */
 export interface Fired { kind: 'stop' | 'slower'; rep: number }
 type Stage = 'loading' | 'waiting' | 'running'
 
@@ -38,7 +39,7 @@ export function Live({ settings, rule, onDone, onCancel }: { settings: Settings;
   const [view, setView] = useState<Stage>('loading')
   const [live, setLive] = useState<SetAnalysis | null>(null)
   const [info, setInfo] = useState({ fps: 0, ms: 0, seen: false, delegate: '' })
-  const [alert, setAlert] = useState<Fired | null>(null)
+  const [stopped, setStopped] = useState(false)
   const [error, setError] = useState('')
   const go = (s: Stage) => { stage.current = s; setView(s) }
 
@@ -52,7 +53,7 @@ export function Live({ settings, rule, onDone, onCancel }: { settings: Settings;
 
     finish.current = () => {
       if (!alive || stage.current !== 'running') return
-      stage.current = 'loading'; sound.end(); onDone(frames.current, latest, announcer?.last ?? null)
+      stage.current = 'loading'; sound.end(); onDone(frames.current, latest, announcer?.last ? { kind: 'stop', rep: announcer.last } : null)
     }
     const visibility = () => {
       if (document.hidden) finish.current()
@@ -85,11 +86,11 @@ export function Live({ settings, rule, onDone, onCancel }: { settings: Settings;
       const isNew = a.reps.length > repCount
       if (isNew) lastRepAt = t
       // Direkt nach der Wiederholung. Die Ansage ersetzt deren Ton.
-      const tempo = a.reps.map((r) => r.conRel), kind = announcer?.update(tempo) ?? null
-      if (announcer) setAlert(announcer.active ? announcer.last : null)
+      const tempo = a.reps.map((r) => r.conRel), stop = announcer?.update(tempo) ?? false
+      setStopped(announcer?.active ?? false)
       // Jede Wiederholung wird höchstens einmal mit ihrem Wert angesagt, auch wenn die Zählung kurz schwankt
-      const text = announcer && a.reps.length ? spoken(tempo, kind) : null, fresh = a.reps.length > saidRep
-      if (kind) sound[kind](text!)
+      const text = announcer && a.reps.length ? spoken(tempo, stop) : null, fresh = a.reps.length > saidRep
+      if (stop) sound.stop(text!)
       else if (isNew) sound.rep(fresh ? text : null)
       saidRep = Math.max(saidRep, a.reps.length)
       repCount = a.reps.length; latest = a
@@ -171,8 +172,8 @@ export function Live({ settings, rule, onDone, onCancel }: { settings: Settings;
                 <strong aria-live="polite" aria-label={`${reps.length} Wiederholungen`}>{reps.length}</strong>
                 <div className="phase"><div ref={phase} /><div ref={timer} className="timer" /></div>
               </div>
-              {alert && <p className="alert" role="alert">{alert.kind === 'stop' ? 'Stopp, Ziel erreicht' : `Deutlich langsamer seit Wiederholung ${alert.rep}`}</p>}
-              <p className="lastrep">{last && <>Letzte: <b>{s1(last.conDur)} s hoch</b>{lastEcc !== null && lastEcc !== undefined && <>, {s1(lastEcc)} s runter</>}{reps.length > 2 && <>, Tempo {Math.round(last.conRel * 100)} %</>}</>}</p>
+              {stopped && <p className="alert" role="alert">Stopp, Ziel erreicht</p>}
+              <p className="lastrep">{last && <>Letzte: <b>{s1(last.conDur)} s hoch</b>{lastEcc !== null && lastEcc !== undefined && <>, {s1(lastEcc)} s runter</>}{reps.length > 1 && <>, Tempo {Math.round(last.conRel * 100)} %</>}</>}</p>
               <div className="livebars" aria-hidden="true">{reps.slice(-14).map((r) => <span key={r.n}><small>{s1(r.conDur)}</small><i style={{ height: `${Math.max(6, Math.min(1, r.conRel) * 100)}%` }} /></span>)}</div>
               <button className="primary" onClick={() => finish.current()}>Satz beenden</button>
             </>}

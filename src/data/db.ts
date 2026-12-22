@@ -1,5 +1,6 @@
 import { openDB, type DBSchema } from 'idb'
 import { BODY } from '../core/exercises'
+import { withoutReps } from '../core/analyze'
 import type { PastSet } from '../core/fatigue'
 import type { ExerciseId, PoseFrame, SetAnalysis } from '../core/types'
 
@@ -76,6 +77,8 @@ export async function saveSet(r: Pick<SetRecord, 'exerciseId' | 'weightKg' | 'so
 
 export async function listSets(): Promise<SetRecord[]> {
   return (await (await db).getAllFromIndex('sets', 'createdAt')).filter((s) => !s.deletedAt).reverse()
+    // Ältere Sätze hatten einen anderen Bezug. Ohne gestrichene Wiederholungen richtet das nur auf die schnellste aus.
+    .map((s) => ({ ...s, analysis: withoutReps(s.analysis, new Set()) }))
 }
 
 /** Nur Angaben, aus denen die Stoppregel lernt */

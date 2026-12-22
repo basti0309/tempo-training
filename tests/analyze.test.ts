@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import { analyzeSet, finalize, withoutReps, strike } from '../src/core/analyze'
-import { signal } from '../src/core/fatigue'
+import { spoken } from '../src/core/fatigue'
 import { EXERCISES, exerciseById } from '../src/core/exercises'
 import { PersonLock } from '../src/core/personLock'
 import type { PoseFrame } from '../src/core/types'
@@ -101,24 +101,20 @@ test.each(EXERCISES)('$name: zähe letzte Wiederholung bleibt erhalten, auch wen
   }
 })
 
-test.each(EXERCISES)('$name: Ansage bei lockerem Tempo erst, wenn es wirklich zäh wird', (ex) => {
-  // Bewusst nicht maximal und leicht unregelmäßig, dann drei zähe Wiederholungen
+test.each(EXERCISES)('$name: Prozentansage bei lockerem Tempo nur für die zähen Wiederholungen', (ex) => {
+  // Bewusst nicht maximal und leicht unregelmäßig, dann drei zähe. Wahr sind 69, 54 und 42 %.
   const set: Truth[] = [1.3, 1.4, 1.25, 1.35, 1.45, 1.3, 1.4, 1.8, 2.3, 3].map((con) => ({ con, ecc: 1.5, pauseTop: 0.3, pauseBottom: 0.1 }))
-  let late = 0
   for (const [az, el] of [[0, 10], [45, 15], [90, 5], [135, 25]]) {
-    const f = simulate(ex.id, set, { az, el, seed: az + el + 2 })
-    let at: number | null = null
-    for (let i = 60; i <= f.length && at === null; i += 6) {
+    const f = simulate(ex.id, set, { az, el, seed: az + el + 2 }), said: number[] = []
+    let n = 0
+    for (let i = 60; i <= f.length; i += 6) {
       const v = analyzeSet(ex, f.slice(0, i), { live: true }).reps.map((r) => r.conRel)
-      if (signal(v, { at: null, sets: 0 })) at = v.length
+      if (v.length > n) { n = v.length; if (spoken(v, false)) said.push(n) }
     }
-    expect(at, `az ${az}`).toBeGreaterThanOrEqual(8)
-    expect(at, `az ${az}`).toBeLessThanOrEqual(10)
-    if (at === 10) late++
+    expect(said.filter((x) => x < 8), `az ${az}`).toEqual([])
+    expect(said, `az ${az}`).toEqual(expect.arrayContaining([9, 10]))
   }
-  // Bei unruhigen Messwerten darf die Ansage eine Wiederholung später kommen, aber nur ausnahmsweise
-  expect(late).toBeLessThanOrEqual(1)
-})
+}, 20000)
 
 test('beim Versagen entfällt der letzte Versuch, sonst die unsicherste Messung', () => {
   const reps = [0.9, 0.4, 0.95, 0.8].map((confidence, i) => ({ n: i + 1, confidence })) as Parameters<typeof strike>[0]
