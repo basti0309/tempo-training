@@ -410,6 +410,15 @@ export function withoutReps(a: SetAnalysis, removed: ReadonlySet<number>): SetAn
 }
 
 /**
+ * Welche Messungen entfallen, wenn weniger Wiederholungen geschafft als gemessen wurden.
+ * Beim Satz bis zum Versagen ist die letzte der gescheiterte Versuch, sonst die unsicherste zuerst.
+ */
+export function strike(reps: Rep[], count: number, failed: boolean): number[] {
+  const byDoubt = [...reps].sort((x, y) => x.confidence - y.confidence), last = reps[reps.length - 1]
+  return (failed && last ? [last, ...byDoubt.filter((r) => r !== last)] : byDoubt).slice(0, count).map((r) => r.n)
+}
+
+/**
  * Endauswertung. Aufstehen und der Weg zum iPhone gehören nicht zum Satz und bleiben außen vor.
  * Was live gezählt wurde, geht dabei nie verloren.
  */

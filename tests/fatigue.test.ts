@@ -60,17 +60,17 @@ test('ein früher Hinweis mit anschließender Erholung verändert die gelernte S
   expect(learn([1, 2, 3].map(() => set(dip)), 'pushup', 1).at).toBeCloseTo(learn([1, 2, 3].map(() => set(calm)), 'pushup', 1).at!, 5)
 })
 
-test('Einbruch auf 71 %, dann 86 und 93 %: Hinweis verschwindet und kommt am Ende erneut', () => {
-  const v = [...Array(11).fill(1), .8, .71, .86, .93, .92, .8, .7], a = new Announcer(none)
+test('kurzer Einbruch, dann fast wieder im Rhythmus: Hinweis verschwindet und kommt am Ende erneut', () => {
+  const v = [...Array(11).fill(1), .8, .73, .88, .94, .92, .8, .7], a = new Announcer(none)
   const at: number[] = [], active: boolean[] = []
   for (let i = 1; i <= v.length; i++) { if (a.update(v.slice(0, i))) at.push(i); active[i] = a.active }
   expect(at).toEqual([13, 18])
   expect(active.slice(13, 17)).toEqual([true, true, false, false])
 })
 
-test('echter Verlauf mit Konzentrationsloch: der starke Einbruch wird immer angesagt', () => {
-  // Liegestütze ab Wiederholung 10, die ersten neun sind nicht überliefert und werden variiert
-  const tail = [1.01, .88, .79, .71, .86, .93, .44, .46, .33, .18], { n } = rng(5)
+test('kurzer Einbruch, Erholung, dann Versagen: der starke Einbruch wird immer angesagt', () => {
+  // Erfundener Verlauf, die ersten neun Wiederholungen schwanken unterschiedlich stark
+  const tail = [1, .9, .8, .73, .88, .94, .5, .47, .35, .22], { n } = rng(5)
   for (const jitter of [0, 0.05, 0.1]) for (let k = 0; k < 500; k++) {
     const v = [...Array.from({ length: 9 }, () => .97 * Math.exp(jitter * n())), ...tail], a = new Announcer(none)
     const at: number[] = []

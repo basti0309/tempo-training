@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { withoutReps } from '../core/analyze'
+import { withoutReps, strike } from '../core/analyze'
 import type { Exercise, PoseFrame, SetAnalysis } from '../core/types'
 import { saveSet } from '../data/db'
 import type { Fired } from './Live'
@@ -51,24 +51,33 @@ export function SetView({ exercise, weightKg, analysis: a }: { exercise: Exercis
 
 export function Result({ exercise, weightKg, analysis, liveReps, targetRir, fired, frames, source, onDone }: { exercise: Exercise; weightKg: number; analysis: SetAnalysis; liveReps: number | null; targetRir: number | null; fired: Fired | null; frames: PoseFrame[]; source: 'live' | 'video'; onDone: () => void }) {
   const measured = analysis.reps.length
-  const [removed, setRemoved] = useState<number[]>([]), [missed, setMissed] = useState(0)
-  const [rir, setRir] = useState<number | 'fail' | null>(null), [note, setNote] = useState('')
+  // fewer: Anzahl aus dem Minusknopf. picked: selbst gewählte Messungen, sie gehen vor.
+  const [fewer, setFewer] = useState(0), [picked, setPicked] = useState<number[] | null>(null), [missed, setMissed] = useState(0)
+  const [chosen, setRir] = useState<number | 'fail' | null>(null), [note, setNote] = useState('')
   const [state, setState] = useState<'idle' | 'busy' | 'error'>('idle')
+  // Genau eine mehr erkannt als geschafft: Das war der gescheiterte Versuch, also nichts mehr in Reserve.
+  // Eine eigene Auswahl geht vor, falls sich die Messung verzählt hat.
+  const extra = missed === 0 && (picked ? picked.length === 1 && picked[0] === analysis.reps[measured - 1]?.n : fewer === 1)
+  const rir = chosen ?? (extra ? 'fail' : null), failed = rir === 'fail'
+  const removed = useMemo(() => picked ?? strike(analysis.reps, fewer, failed), [analysis, picked, fewer, failed])
   const final = useMemo(() => withoutReps(analysis, new Set(removed)), [analysis, removed])
   const total = final.reps.length + missed
   const less = () => {
     if (missed > 0) { setMissed(missed - 1); return }
-    // Vorschlag: zuerst die am unsichersten gemessene Wiederholung streichen
-    const left = analysis.reps.filter((r) => !removed.includes(r.n)).sort((x, y) => x.confidence - y.confidence)
-    if (left[0]) setRemoved([...removed, left[0].n])
+    if (picked) { const next = strike(analysis.reps.filter((r) => !picked.includes(r.n)), 1, failed); setPicked([...picked, ...next]) }
+    else setFewer(Math.min(measured, fewer + 1))
   }
-  const more = () => { if (removed.length) setRemoved(removed.slice(0, -1)); else setMissed(missed + 1) }
-  const toggle = (n: number) => setRemoved(removed.includes(n) ? removed.filter((x) => x !== n) : [...removed, n])
+  const more = () => {
+    if (picked?.length) setPicked(picked.slice(0, -1))
+    else if (!picked && fewer) setFewer(fewer - 1)
+    else setMissed(missed + 1)
+  }
+  const toggle = (n: number) => setPicked(removed.includes(n) ? removed.filter((x) => x !== n) : [...removed, n])
   const save = async () => {
     if (rir === null) return
     setState('busy')
     try {
-      await saveSet({ exerciseId: exercise.id, weightKg, source, analysis: final, measuredReps: measured, liveReps, actualReps: total, feltRir: rir === 'fail' ? 0 : rir, toFailure: rir === 'fail', targetRir, signal: fired, note: note.trim() }, frames)
+      await saveSet({ exerciseId: exercise.id, weightKg, source, analysis: final, measuredReps: measured, liveReps, actualReps: total, feltRir: rir === 'fail' ? 0 : rir, toFailure: failed, targetRir, signal: fired, note: note.trim() }, frames)
       onDone()
     } catch { setState('error') }
   }
@@ -78,18 +87,19 @@ export function Result({ exercise, weightKg, analysis, liveReps, targetRir, fire
         <h1>Satz bestätigen</h1>
         <div className="stepper" role="group" aria-label="Wiederholungen">
           <button aria-label="Eine weniger" disabled={total === 0} onClick={less}>−</button>
-          <div aria-live="polite"><output>{total}</output><small>{total === 1 ? 'Wiederholung' : 'Wiederholungen'}</small></div>
+          <div aria-live="polite"><output>{total}</output><small>{total === 1 ? 'geschaffte Wiederholung' : 'geschaffte Wiederholungen'}</small></div>
           <button aria-label="Eine mehr" onClick={more}>+</button>
         </div>
         <p className="muted small center">{total === measured && !removed.length ? 'Vorschlag aus der Messung' : `Gemessen: ${measured}`}{missed > 0 ? `, ${missed} nicht erkannt` : ''}</p>
         {removed.length > 0 && <>
-          <p>Gestrichen ist die unsicherste Messung. Tippe, um eine andere zu wählen.</p>
+          <p>{picked ? 'Tippe, um die Auswahl zu ändern.' : `Gestrichen ist ${failed ? 'der letzte Versuch' : 'die unsicherste Messung'}. Tippe, um eine andere zu wählen.`}</p>
           <div className="chips">{analysis.reps.map((r) => <button key={r.n} aria-pressed={!removed.includes(r.n)} aria-label={`Wiederholung ${r.n}, ${sec(r.conDur)}`} onClick={() => toggle(r.n)}><b>{r.n}</b><small>{sec(r.conDur)}</small></button>)}</div>
         </>}
+        {chosen === null && extra && <p>Er gilt als nicht geschafft, also 0 in Reserve. Hat sich die App nur verzählt, wähle unten deine Reserve.</p>}
         <h2 id="rirq">Wie viele wären noch gegangen?</h2>
         <div className="rir" role="radiogroup" aria-labelledby="rirq">
           {[0, 1, 2, 3, 4, 5].map((n) => <button key={n} role="radio" aria-checked={rir === n} onClick={() => setRir(n)}>{n === 5 ? '5+' : n}</button>)}
-          <button className="wide" role="radio" aria-checked={rir === 'fail'} onClick={() => setRir('fail')}>Letzte nicht mehr geschafft</button>
+          <button className="wide" role="radio" aria-checked={rir === 'fail'} onClick={() => setRir('fail')}>Bis zum Versagen</button>
         </div>
         {state === 'error' && <p role="alert" className="warn">Speichern fehlgeschlagen. Prüfe den freien Speicher und ob du im privaten Modus surfst.</p>}
         <button className="primary" disabled={rir === null || state === 'busy'} onClick={save}>{rir === null ? 'Reserve auswählen' : 'Bestätigen und speichern'}</button>

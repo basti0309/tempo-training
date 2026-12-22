@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { analyzeSet, finalize, withoutReps } from '../src/core/analyze'
+import { analyzeSet, finalize, withoutReps, strike } from '../src/core/analyze'
 import { signal } from '../src/core/fatigue'
 import { EXERCISES, exerciseById } from '../src/core/exercises'
 import { PersonLock } from '../src/core/personLock'
@@ -118,4 +118,12 @@ test.each(EXERCISES)('$name: Ansage bei lockerem Tempo erst, wenn es wirklich z�
   }
   // Bei unruhigen Messwerten darf die Ansage eine Wiederholung später kommen, aber nur ausnahmsweise
   expect(late).toBeLessThanOrEqual(1)
+})
+
+test('beim Versagen entfällt der letzte Versuch, sonst die unsicherste Messung', () => {
+  const reps = [0.9, 0.4, 0.95, 0.8].map((confidence, i) => ({ n: i + 1, confidence })) as Parameters<typeof strike>[0]
+  expect(strike(reps, 0, true)).toEqual([])
+  expect(strike(reps, 1, true)).toEqual([4])
+  expect(strike(reps, 2, true)).toEqual([4, 2])
+  expect(strike(reps, 1, false)).toEqual([2])
 })
