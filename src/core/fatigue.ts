@@ -92,23 +92,31 @@ export function recovered(v: number[]): boolean {
   return Math.max(a, b) < MIN_DROP && Math.min(a, b) < MIN_DROP / 2
 }
 
-/** Sagt einmal an und wird erst wieder scharf, wenn man sich gefangen hat. */
+/** Um so viel muss es nach einem Hinweis schlimmer werden, damit er ohne Erholung wiederholt wird */
+const WORSE = 0.25
+
+/** Sagt einmal an und wird wieder scharf, wenn man sich gefangen hat. Bricht das Tempo stattdessen weiter ein, folgt ein zweiter Hinweis. */
 export class Announcer {
   /** Letzte Ansage des Satzes. Dient nur dem Protokoll, gelernt wird daraus nicht. */
   last: { kind: 'stop' | 'slower'; rep: number } | null = null
   /** Ansage gilt noch */
   active = false
+  private dropAt = 0
+  private repeated = false
   constructor(private rule: StopRule) {}
 
   update(v: number[]): Signal {
     if (this.active) {
-      if (v.length > this.last!.rep + 1 && recovered(v)) this.active = false
-      return null
+      if (v.length > this.last!.rep + 1 && recovered(v)) { this.active = this.repeated = false; return null }
+      if (this.last!.kind === 'stop' || this.repeated || v.length <= this.last!.rep || slowdown(v).drop < this.dropAt + WORSE) return null
+      this.repeated = true
+      this.last = { kind: 'slower', rep: v.length }
+      return 'slower'
     }
     // Dieselbe Wiederholung wird live mehrfach ausgewertet
     if (this.last && v.length <= this.last.rep) return null
     const kind = signal(v, this.rule)
-    if (kind) { this.last = { kind, rep: v.length }; this.active = true }
+    if (kind) { this.last = { kind, rep: v.length }; this.active = true; this.dropAt = slowdown(v).drop }
     return kind
   }
 }

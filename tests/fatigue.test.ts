@@ -68,15 +68,28 @@ test('Einbruch auf 71 %, dann 86 und 93 %: Hinweis verschwindet und kommt am End
   expect(active.slice(13, 17)).toEqual([true, true, false, false])
 })
 
-test('stetige Ermüdung führt trotz Schwankung selten zu mehreren Ansagen', () => {
+test('echter Verlauf mit Konzentrationsloch: der starke Einbruch wird immer angesagt', () => {
+  // Liegestütze ab Wiederholung 10, die ersten neun sind nicht überliefert und werden variiert
+  const tail = [1.01, .88, .79, .71, .86, .93, .44, .46, .33, .18], { n } = rng(5)
+  for (const jitter of [0, 0.05, 0.1]) for (let k = 0; k < 500; k++) {
+    const v = [...Array.from({ length: 9 }, () => .97 * Math.exp(jitter * n())), ...tail], a = new Announcer(none)
+    const at: number[] = []
+    for (let i = 1; i <= v.length; i++) if (a.update(v.slice(0, i))) at.push(i)
+    expect(at.some((i) => i >= 16 && i <= 18), `${jitter} ${at}`).toBe(true)
+  }
+  const past = [1, 2, 3].map((): PastSet => ({ exerciseId: 'pushup', tempo: [...Array(9).fill(1), ...tail], reps: 19, feltRir: 0, toFailure: false }))
+  const a = new Announcer(learn(past, 'pushup', 2)), v = past[0].tempo
+  expect(v.map((_, i) => a.update(v.slice(0, i + 1))).indexOf('stop') + 1).toBe(17)
+})
+
+test('stetige Ermüdung führt zu höchstens zwei Ansagen', () => {
   const { n } = rng(11), N = 3000
-  let multi = 0
+  let more = 0
   for (let k = 0; k < N; k++) {
     const v = [...Array(10).fill(1), .9, .82, .75, .68, .6, .5].map((x) => x * Math.exp(0.08 * n())), a = new Announcer(none)
     let c = 0
     for (let i = 1; i <= v.length; i++) if (a.update(v.slice(0, i))) c++
-    if (c > 1) multi++
+    if (c > 2) more++
   }
-  console.log(`MEHRFACH ${(100 * multi / N).toFixed(1)} %`)
-  expect(multi / N).toBeLessThan(0.05)
+  expect(more / N).toBeLessThan(0.01)
 })
