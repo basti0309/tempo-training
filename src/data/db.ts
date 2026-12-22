@@ -93,10 +93,10 @@ export async function refreshSets(): Promise<number> {
     if (s.deletedAt || (s.measure ?? 1) >= MEASURE_VERSION) continue
     const track = await d.get('tracks', s.id)
     const a = track && s.analysis.reps.length === s.measuredReps ? analyzeSet(exerciseById(s.exerciseId), unpackFrames(track.data)) : null
-    const now = await d.get('sets', s.id)
-    if (!now || now.deletedAt) continue
     const better = a && a.reps.length === s.measuredReps
-    await d.put('sets', { ...now, measure: MEASURE_VERSION, ...(better && { analysis: a, updatedAt: new Date().toISOString() }) })
+    const tx = d.transaction('sets', 'readwrite'), now = await tx.store.get(s.id)
+    if (now && !now.deletedAt) await tx.store.put({ ...now, measure: MEASURE_VERSION, ...(better && { analysis: a, updatedAt: new Date().toISOString() }) })
+    await tx.done
     if (better) changed++
     // Zwischen zwei Sätzen darf die Oberfläche reagieren
     await new Promise((r) => setTimeout(r))
@@ -121,6 +121,13 @@ export async function listSets(): Promise<SetRecord[]> {
 
 /** Nur Angaben, aus denen die Stoppregel lernt */
 export const asPast = (s: SetRecord): PastSet => ({ exerciseId: s.exerciseId, tempo: s.analysis.reps.map((r) => r.conRel), reps: s.actualReps, feltRir: s.feltRir, toFailure: s.toFailure })
+
+/** Korrigiert das Gewicht. Lesen und Schreiben in einem Zug, damit keine andere Änderung verloren geht. */
+export async function setWeight(id: string, weightKg: number) {
+  const tx = (await db).transaction('sets', 'readwrite'), s = await tx.store.get(id)
+  if (s) await tx.store.put({ ...s, weightKg, updatedAt: new Date().toISOString() })
+  await tx.done
+}
 
 export async function deleteSet(id: string) {
   const d = await db

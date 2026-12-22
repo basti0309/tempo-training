@@ -3,8 +3,9 @@ import { finalize } from '../core/analyze'
 import { EXERCISES, exerciseById } from '../core/exercises'
 import type { ExerciseId, PoseFrame, SetAnalysis } from '../core/types'
 import { learn, NEEDED, READABLE, type StopRule } from '../core/fatigue'
-import { asPast, deleteSet, exportAll, listSets, refreshSets, type SetRecord } from '../data/db'
+import { asPast, deleteSet, exportAll, listSets, refreshSets, setWeight, type SetRecord } from '../data/db'
 import type { ModelSize } from '../pose/tracker'
+import { WeightField } from './WeightField'
 import { Live, type Fired } from './Live'
 import { Result, SetView } from './Result'
 import { VideoFile } from './VideoFile'
@@ -32,12 +33,13 @@ export function App() {
 
   if (screen.name === 'live') return <Live settings={s} rule={rule} onDone={(frames, live, fired) => setScreen({ name: 'result', frames, source: 'live', analysis: finalize(ex, frames, live).analysis, liveReps: live?.reps.length ?? 0, fired })} onCancel={home} />
   if (screen.name === 'video') return <VideoFile file={screen.file} settings={s} onDone={(frames) => setScreen({ name: 'result', frames, source: 'video', analysis: finalize(ex, frames, null).analysis, liveReps: null, fired: null })} onCancel={home} />
-  if (screen.name === 'result') return <Result exercise={ex} weightKg={s.weightKg} source={screen.source} frames={screen.frames} analysis={screen.analysis} liveReps={screen.liveReps} targetRir={screen.source === 'live' ? s.targetRir : null} fired={screen.fired} onDone={home} />
+  if (screen.name === 'result') return <Result exercise={ex} weightKg={s.weightKg} onWeight={(kg) => set('weightKg', kg)} source={screen.source} frames={screen.frames} analysis={screen.analysis} liveReps={screen.liveReps} targetRir={screen.source === 'live' ? s.targetRir : null} fired={screen.fired} onDone={home} />
   if (screen.name === 'set') return (
     <main>
       <header className="bar"><button className="quiet" onClick={home}>Zurück</button></header>
       <SetView exercise={exerciseById(screen.set.exerciseId)} weightKg={screen.set.weightKg} analysis={screen.set.analysis} />
       <p className="muted">{[screen.set.measuredReps === screen.set.actualReps ? 'Zählung bestätigt' : `Zählung korrigiert von ${screen.set.measuredReps} auf ${screen.set.actualReps}`, screen.set.toFailure ? 'Bis zum Versagen' : screen.set.feltRir !== null && `Gefühltes RIR: ${screen.set.feltRir === 5 ? '5 oder mehr' : screen.set.feltRir}`, screen.set.signal && (screen.set.signal.kind === 'stop' ? `Stopp nach Wiederholung ${screen.set.signal.rep}` : `Langsamer ab Wiederholung ${screen.set.signal.rep}`), screen.set.note].filter(Boolean).join(' · ')}</p>
+      <div className="fields"><WeightField exerciseId={screen.set.exerciseId} value={screen.set.weightKg} onChange={(weightKg) => { setScreen({ name: 'set', set: { ...screen.set, weightKg } }); void setWeight(screen.set.id, weightKg) }} /></div>
       <button className="danger" onClick={() => deleteSet(screen.set.id).then(home)}>Satz löschen</button>
     </main>
   )
@@ -50,9 +52,7 @@ export function App() {
       </div>
       <p className="muted">{ex.hint}</p>
       <div className="fields">
-        <label className="wide">{s.exerciseId === 'pushup' || s.exerciseId === 'pullup' ? 'Zusatzgewicht in kg' : 'Gewicht in kg'}
-          <input id="weight" type="number" inputMode="decimal" min={0} step={0.5} value={s.weightKg || ''} placeholder="0" onChange={(e) => set('weightKg', Math.max(0, +e.target.value || 0))} />
-        </label>
+        <WeightField exerciseId={s.exerciseId} value={s.weightKg} onChange={(kg) => set('weightKg', kg)} />
         <label>Kamera
           <select id="facing" value={s.facing} onChange={(e) => set('facing', e.target.value as Settings['facing'])}><option value="environment">Rückseite</option><option value="user">Vorderseite</option></select>
         </label>

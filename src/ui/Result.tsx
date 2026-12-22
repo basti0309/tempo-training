@@ -3,6 +3,7 @@ import { withoutReps, strike } from '../core/analyze'
 import type { Exercise, PoseFrame, SetAnalysis } from '../core/types'
 import { saveSet } from '../data/db'
 import type { Fired } from './Live'
+import { WeightField } from './WeightField'
 import { pct, RepChart, sec, UNSURE, type Unit } from './Chart'
 
 function summary(a: SetAnalysis): string {
@@ -49,7 +50,7 @@ export function SetView({ exercise, weightKg, analysis: a }: { exercise: Exercis
   )
 }
 
-export function Result({ exercise, weightKg, analysis, liveReps, targetRir, fired, frames, source, onDone }: { exercise: Exercise; weightKg: number; analysis: SetAnalysis; liveReps: number | null; targetRir: number | null; fired: Fired | null; frames: PoseFrame[]; source: 'live' | 'video'; onDone: () => void }) {
+export function Result({ exercise, weightKg, onWeight, analysis, liveReps, targetRir, fired, frames, source, onDone }: { exercise: Exercise; weightKg: number; onWeight: (kg: number) => void; analysis: SetAnalysis; liveReps: number | null; targetRir: number | null; fired: Fired | null; frames: PoseFrame[]; source: 'live' | 'video'; onDone: () => void }) {
   const measured = analysis.reps.length
   // fewer: Anzahl aus dem Minusknopf. picked: selbst gewählte Messungen, sie gehen vor.
   const [fewer, setFewer] = useState(0), [picked, setPicked] = useState<number[] | null>(null), [missed, setMissed] = useState(0)
@@ -96,6 +97,7 @@ export function Result({ exercise, weightKg, analysis, liveReps, targetRir, fire
           <div className="chips">{analysis.reps.map((r) => <button key={r.n} aria-pressed={!removed.includes(r.n)} aria-label={`Wiederholung ${r.n}, ${sec(r.conDur)}`} onClick={() => toggle(r.n)}><b>{r.n}</b><small>{sec(r.conDur)}</small></button>)}</div>
         </>}
         {chosen === null && extra && <p>Er gilt als nicht geschafft, also 0 in Reserve. Hat sich die App nur verzählt, wähle unten deine Reserve.</p>}
+        <div className="fields"><WeightField exerciseId={exercise.id} value={weightKg} onChange={onWeight} /></div>
         <h2 id="rirq">Wie viele wären noch gegangen?</h2>
         <div className="rir" role="radiogroup" aria-labelledby="rirq">
           {[0, 1, 2, 3, 4, 5].map((n) => <button key={n} role="radio" aria-checked={rir === n} onClick={() => setRir(n)}>{n === 5 ? '5+' : n}</button>)}
