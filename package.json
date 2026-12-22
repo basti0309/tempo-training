@@ -7,7 +7,7 @@
     "dev": "npm run assets && vite --host",
     "build": "npm run assets && tsc --noEmit && vite build",
     "preview": "vite preview --host",
-    "test": "vitest run tests/analyze.test.ts tests/motion.test.ts",
+    "test": "vitest run tests/analyze.test.ts tests/motion.test.ts tests/fatigue.test.ts",
     "report": "vitest run tests/report.test.ts --reporter=verbose"
   },
   "dependencies": {

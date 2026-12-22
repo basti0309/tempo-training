@@ -2,18 +2,19 @@ import { useCallback, useEffect, useState } from 'react'
 import { finalize } from '../core/analyze'
 import { EXERCISES, exerciseById } from '../core/exercises'
 import type { ExerciseId, PoseFrame, SetAnalysis } from '../core/types'
-import { deleteSet, exportAll, listSets, type SetRecord } from '../data/db'
+import { learn, NEEDED, READABLE, type StopRule } from '../core/fatigue'
+import { asPast, deleteSet, exportAll, listSets, type SetRecord } from '../data/db'
 import type { ModelSize } from '../pose/tracker'
-import { Live } from './Live'
+import { Live, type Fired } from './Live'
 import { Result, SetView } from './Result'
 import { VideoFile } from './VideoFile'
 import { unlockAudio } from './audio'
 
-export interface Settings { exerciseId: ExerciseId; weightKg: number; facing: 'environment' | 'user'; model: ModelSize }
-const DEFAULTS: Settings = { exerciseId: 'pushup', weightKg: 0, facing: 'environment', model: 'full' }
+export interface Settings { exerciseId: ExerciseId; weightKg: number; targetRir: number | null; facing: 'environment' | 'user'; model: ModelSize }
+const DEFAULTS: Settings = { exerciseId: 'pushup', weightKg: 0, targetRir: 2, facing: 'environment', model: 'full' }
 const load = (): Settings => { try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem('settings') ?? '{}') } } catch { return DEFAULTS } }
 
-type Screen = { name: 'home' } | { name: 'live' } | { name: 'video'; file: File } | { name: 'result'; frames: PoseFrame[]; source: 'live' | 'video'; analysis: SetAnalysis; liveReps: number | null } | { name: 'set'; set: SetRecord }
+type Screen = { name: 'home' } | { name: 'live' } | { name: 'video'; file: File } | { name: 'result'; frames: PoseFrame[]; source: 'live' | 'video'; analysis: SetAnalysis; liveReps: number | null; fired: Fired | null } | { name: 'set'; set: SetRecord }
 
 export function App() {
   const [s, setS] = useState(load)
@@ -26,14 +27,16 @@ export function App() {
   const home = () => { refresh(); setScreen({ name: 'home' }) }
   const ex = exerciseById(s.exerciseId)
 
-  if (screen.name === 'live') return <Live settings={s} onDone={(frames, live) => setScreen({ name: 'result', frames, source: 'live', analysis: finalize(ex, frames, live).analysis, liveReps: live?.reps.length ?? 0 })} onCancel={home} />
-  if (screen.name === 'video') return <VideoFile file={screen.file} settings={s} onDone={(frames) => setScreen({ name: 'result', frames, source: 'video', analysis: finalize(ex, frames, null).analysis, liveReps: null })} onCancel={home} />
-  if (screen.name === 'result') return <Result exercise={ex} weightKg={s.weightKg} source={screen.source} frames={screen.frames} analysis={screen.analysis} liveReps={screen.liveReps} onDone={home} />
+  const rule = s.targetRir === null ? null : learn(sets.map(asPast), s.exerciseId, s.targetRir)
+
+  if (screen.name === 'live') return <Live settings={s} rule={rule} onDone={(frames, live, fired) => setScreen({ name: 'result', frames, source: 'live', analysis: finalize(ex, frames, live).analysis, liveReps: live?.reps.length ?? 0, fired })} onCancel={home} />
+  if (screen.name === 'video') return <VideoFile file={screen.file} settings={s} onDone={(frames) => setScreen({ name: 'result', frames, source: 'video', analysis: finalize(ex, frames, null).analysis, liveReps: null, fired: null })} onCancel={home} />
+  if (screen.name === 'result') return <Result exercise={ex} weightKg={s.weightKg} source={screen.source} frames={screen.frames} analysis={screen.analysis} liveReps={screen.liveReps} targetRir={screen.source === 'live' ? s.targetRir : null} fired={screen.fired} onDone={home} />
   if (screen.name === 'set') return (
     <main>
       <header className="bar"><button className="quiet" onClick={home}>Zurück</button></header>
       <SetView exercise={exerciseById(screen.set.exerciseId)} weightKg={screen.set.weightKg} analysis={screen.set.analysis} />
-      <p className="muted">{[screen.set.measuredReps === screen.set.actualReps ? 'Zählung bestätigt' : `Zählung korrigiert von ${screen.set.measuredReps} auf ${screen.set.actualReps}`, screen.set.toFailure ? 'Bis zum Versagen' : screen.set.feltRir !== null && `Gefühltes RIR: ${screen.set.feltRir === 5 ? '5 oder mehr' : screen.set.feltRir}`, screen.set.note].filter(Boolean).join(' · ')}</p>
+      <p className="muted">{[screen.set.measuredReps === screen.set.actualReps ? 'Zählung bestätigt' : `Zählung korrigiert von ${screen.set.measuredReps} auf ${screen.set.actualReps}`, screen.set.toFailure ? 'Bis zum Versagen' : screen.set.feltRir !== null && `Gefühltes RIR: ${screen.set.feltRir === 5 ? '5 oder mehr' : screen.set.feltRir}`, screen.set.signal && (screen.set.signal.kind === 'stop' ? `Stopp nach Wiederholung ${screen.set.signal.rep}` : `Langsamer ab Wiederholung ${screen.set.signal.rep}`), screen.set.note].filter(Boolean).join(' · ')}</p>
       <button className="danger" onClick={() => deleteSet(screen.set.id).then(home)}>Satz löschen</button>
     </main>
   )
@@ -56,6 +59,11 @@ export function App() {
           <select id="model" value={s.model} onChange={(e) => set('model', e.target.value as ModelSize)}><option value="full">Genau</option><option value="lite">Schnell</option></select>
         </label>
       </div>
+      <h2 className="q" id="target">Aufhören bei wie vielen in Reserve?</h2>
+      <div className="rir" role="radiogroup" aria-labelledby="target">
+        {[null, 0, 1, 2, 3, 4].map((n) => <button key={String(n)} role="radio" aria-checked={s.targetRir === n} onClick={() => set('targetRir', n)}>{n ?? 'Aus'}</button>)}
+      </div>
+      <p className="muted small">{ruleText(rule, s.targetRir)}</p>
       <button className="primary" onClick={() => { unlockAudio(); setScreen({ name: 'live' }) }}>Satz starten</button>
       <label className="filebtn">Video auswerten
         <input id="file" type="file" accept="video/*" onChange={(e) => { const f = e.target.files?.[0]; if (f) setScreen({ name: 'video', file: f }) }} />
@@ -72,6 +80,13 @@ export function App() {
       </section>}
     </main>
   )
+}
+
+function ruleText(r: StopRule | null, target: number | null): string {
+  if (!r) return 'Keine Ansage während des Satzes.'
+  if (r.at === null) return `Die App lernt dich noch kennen: ${r.sets} von ${NEEDED} passenden Sätzen. Dafür brauchst du bei dieser Übung Sätze mit ${target === 0 ? '0' : `höchstens ${target}`} in Reserve. Bis dahin sagt sie an, wenn du deutlich langsamer wirst.`
+  if (r.at < READABLE) return `Bei ${target} in Reserve wirst du bisher kaum langsamer. Das Stopp kommt deshalb eher zu spät.`
+  return `Sagt Stopp, wenn du ${Math.round(r.at * 100)} % langsamer bist als dein Rhythmus. Gelernt aus ${r.sets} Sätzen.`
 }
 
 async function shareExport() {

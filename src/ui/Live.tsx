@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { analyzeSet } from '../core/analyze'
 import { exerciseById } from '../core/exercises'
+import { signal, type StopRule } from '../core/fatigue'
 import { MotionMeter, type Move } from '../core/motion'
 import type { PoseFrame, SetAnalysis } from '../core/types'
 import { drawSkeleton, PoseTracker } from '../pose/tracker'
@@ -17,6 +18,7 @@ const LEAD = 15
 const FALSE_START = 25
 const MOVE: Record<Move, string> = { up: 'Hoch', down: 'Runter', hold: 'Halten' }
 const s1 = (v: number) => v.toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+export interface Fired { kind: 'stop' | 'slower'; rep: number }
 type Stage = 'loading' | 'waiting' | 'running'
 
 
@@ -28,7 +30,7 @@ function cameraError(e: unknown): string {
   return `Start fehlgeschlagen: ${(e as Error)?.message ?? e}`
 }
 
-export function Live({ settings, onDone, onCancel }: { settings: Settings; onDone: (f: PoseFrame[], live: SetAnalysis | null) => void; onCancel: () => void }) {
+export function Live({ settings, rule, onDone, onCancel }: { settings: Settings; rule: StopRule | null; onDone: (f: PoseFrame[], live: SetAnalysis | null, fired: Fired | null) => void; onCancel: () => void }) {
   const video = useRef<HTMLVideoElement>(null), canvas = useRef<HTMLCanvasElement>(null)
   const stage = useRef<Stage>('loading'), frames = useRef<PoseFrame[]>([])
   const gauge = useRef<HTMLDivElement>(null), phase = useRef<HTMLDivElement>(null), timer = useRef<HTMLDivElement>(null)
@@ -36,19 +38,20 @@ export function Live({ settings, onDone, onCancel }: { settings: Settings; onDon
   const [view, setView] = useState<Stage>('loading')
   const [live, setLive] = useState<SetAnalysis | null>(null)
   const [info, setInfo] = useState({ fps: 0, ms: 0, seen: false, delegate: '' })
+  const [alert, setAlert] = useState<Fired | null>(null)
   const [error, setError] = useState('')
   const go = (s: Stage) => { stage.current = s; setView(s) }
 
   useEffect(() => {
     let alive = true, stream: MediaStream | null = null, tracker: PoseTracker | null = null, lock: WakeLockSentinel | null = null
-    let handle = 0, lastAnalysis = 0, lastInfo = 0, repCount = 0, lastRepAt = 0, seenSince = 0, lostSince = 0, greeted = false, latest: SetAnalysis | null = null, prev = 0, dtAvg = 33
+    let handle = 0, lastAnalysis = 0, lastInfo = 0, repCount = 0, lastRepAt = 0, seenSince = 0, lostSince = 0, greeted = false, latest: SetAnalysis | null = null, fired: Fired | null = null, prev = 0, dtAvg = 33
     const motion = new MotionMeter()
     const ex = exerciseById(settings.exerciseId), v = video.current!
     const keepAwake = async () => { try { lock = await navigator.wakeLock?.request('screen') } catch { /* Energiesparmodus */ } }
 
     finish.current = () => {
       if (!alive || stage.current !== 'running') return
-      stage.current = 'loading'; sound.end(); onDone(frames.current, latest)
+      stage.current = 'loading'; sound.end(); onDone(frames.current, latest, fired)
     }
     const visibility = () => {
       if (document.hidden) finish.current()
@@ -78,7 +81,12 @@ export function Live({ settings, onDone, onCancel }: { settings: Settings; onDon
       const from = repCount === 0 ? t - LEAD : repCount < AUTO_MIN && t - lastRepAt > FALSE_START ? t - LEAD : 0
       if (from && buf[0].t < from) frames.current = buf.filter((x) => x.t >= from)
       const a = analyzeSet(ex, frames.current, { live: true })
-      if (a.reps.length > repCount) { sound.rep(); lastRepAt = t }
+      const isNew = a.reps.length > repCount
+      if (isNew) lastRepAt = t
+      // Eine Ansage je Satz, direkt nach der Wiederholung. Sie ersetzt deren Ton.
+      const kind = rule && !fired && a.reps.length ? signal(a.reps.map((r) => r.conRel), rule) : null
+      if (kind) { fired = { kind, rep: a.reps.length }; sound[kind](); setAlert(fired) }
+      else if (isNew) sound.rep()
       repCount = a.reps.length; latest = a
       setLive(a)
       const next = repCount > 0 ? 'running' : 'waiting'
@@ -158,8 +166,9 @@ export function Live({ settings, onDone, onCancel }: { settings: Settings; onDon
                 <strong aria-live="polite" aria-label={`${reps.length} Wiederholungen`}>{reps.length}</strong>
                 <div className="phase"><div ref={phase} /><div ref={timer} className="timer" /></div>
               </div>
+              {alert && <p className="alert" role="alert">{alert.kind === 'stop' ? 'Stopp, Ziel erreicht' : `Deutlich langsamer seit Wiederholung ${alert.rep}`}</p>}
               <p className="lastrep">{last && <>Letzte: <b>{s1(last.conDur)} s hoch</b>{lastEcc !== null && lastEcc !== undefined && <>, {s1(lastEcc)} s runter</>}{reps.length > 2 && <>, Tempo {Math.round(last.conRel * 100)} %</>}</>}</p>
-              <div className="livebars" aria-hidden="true">{reps.slice(-14).map((r) => <span key={r.n}><small>{s1(r.conDur)}</small><i style={{ height: `${Math.max(6, r.conRel * 100)}%` }} /></span>)}</div>
+              <div className="livebars" aria-hidden="true">{reps.slice(-14).map((r) => <span key={r.n}><small>{s1(r.conDur)}</small><i style={{ height: `${Math.max(6, Math.min(1, r.conRel) * 100)}%` }} /></span>)}</div>
               <button className="primary" onClick={() => finish.current()}>Satz beenden</button>
             </>}
       </div>

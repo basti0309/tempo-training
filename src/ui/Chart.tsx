@@ -18,7 +18,7 @@ export function RepChart({ reps, unit }: { reps: Rep[]; unit: Unit }) {
   const con = (r: Rep) => (unit === 'tempo' ? r.conRel : r.conDur), ecc = (r: Rep) => (unit === 'tempo' ? r.eccRel : r.eccDur)
   const raw = Math.max(...reps.map((r) => Math.max(con(r), ecc(r) ?? 0)))
   const step = unit === 'tempo' ? 0.5 : raw > 4 ? 2 : raw > 1.6 ? 1 : 0.5
-  const max = unit === 'tempo' ? 1 : Math.ceil(raw / step) * step
+  const max = unit === 'tempo' ? Math.max(1, raw) : Math.ceil(raw / step) * step
   const L = 54, H = 280, mid = 136, half = 116
   const band = (width - L) / reps.length, bw = Math.min(24, Math.max(3, band - 2))
   const y = (v: number) => (v / max) * half

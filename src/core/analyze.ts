@@ -6,6 +6,7 @@
  * Jede Übung liefert mehrere Signale. Sie werden getrennt ausgewertet und stimmen dann ab.
  */
 import { BODY } from './exercises'
+import { heldTempo } from './fatigue'
 import type { ChannelDef, Exercise, PoseFrame, Rep, SetAnalysis } from './types'
 
 const RATE = 60
@@ -262,12 +263,6 @@ export function analyzeChannel(def: ChannelDef, ex: Exercise, frames: PoseFrame[
 const overlap = (a: Phase, b: Phase) =>
   (Math.min(a.end, b.end) - Math.max(a.start, b.start)) / Math.max(1e-6, Math.min(a.end - a.start, b.end - b.start))
 
-/** Referenztempo: Mittel der zwei schnellsten, damit ein einzelner Messfehler den Satz nicht verschiebt. */
-const fastest = (v: number[]) => {
-  const s = [...v].sort((a, b) => b - a)
-  return s.length < 3 ? s[0] ?? 1 : (s[0] + s[1]) / 2
-}
-
 /** Kleine Abweichungen im Bewegungsumfang sind Rauschen, erst größere zählen. */
 const shrink = (r: number) => (Math.abs(r - 1) <= 0.08 ? 1 : r - 0.08 * Math.sign(r - 1))
 
@@ -393,25 +388,25 @@ export function analyzeSet(ex: Exercise, frames: PoseFrame[], opts: { live?: boo
       confidence: Math.max(0, Math.min(1, cov * (0.4 + 0.6 * conCore[i].agree) * Math.min(1, 0.5 + weight(g) / total / 2))),
     }
   })
-  const vMax = fastest(raw.map((r) => r.v)), eMax = fastest(raw.flatMap((r) => (r.ev ? [r.ev] : [])))
+  const vMax = heldTempo(raw.map((r) => r.v)), eMax = heldTempo(raw.flatMap((r) => (r.ev ? [r.ev] : [])))
   const reps: Rep[] = raw.map((r, i) => ({
     n: i + 1, conStart: r.lead.start, conEnd: r.lead.end, conDur: r.d, eccDur: r.e, rom: r.r,
-    conRel: Math.min(1, r.v / vMax), eccRel: r.ev === null ? null : Math.min(1, r.ev / eMax), confidence: r.confidence,
+    conRel: r.v / vMax, eccRel: r.ev === null ? null : r.ev / eMax, confidence: r.confidence,
   }))
   const conf = median(reps.map((r) => r.confidence))
   const quality = conf >= 0.75 && base.fps >= 15 ? 'gut' : conf >= 0.4 && base.fps >= 10 ? 'eingeschränkt' : 'unbrauchbar'
   const lead = res.find((c) => c.con.length > 0)
   const meter = opts.live && lead ? { channel: lead.id, size, lo: median(lead.con.map((p) => p.from)), hi: median(lead.con.map((p) => p.to)) } : undefined
-  return { ...base, ...(meter && { meter }), channels: res.map((c) => c.id), reps, velocityLoss: reps.length > 2 ? 1 - reps[reps.length - 1].conRel : null, quality }
+  return { ...base, ...(meter && { meter }), channels: res.map((c) => c.id), reps, velocityLoss: reps.length > 2 ? Math.max(0, 1 - reps[reps.length - 1].conRel) : null, quality }
 }
 
 /** Entfernt Wiederholungen, die der Nutzer als falsch erkannt markiert hat, und rechnet Tempo und Umfang neu. */
 export function withoutReps(a: SetAnalysis, removed: ReadonlySet<number>): SetAnalysis {
   if (!removed.size) return a
   const keep = a.reps.filter((r) => !removed.has(r.n))
-  const v = fastest(keep.map((r) => r.conRel)), e = fastest(keep.flatMap((r) => (r.eccRel ? [r.eccRel] : []))), rom = median(keep.map((r) => r.rom))
-  const reps = keep.map((r, i) => ({ ...r, n: i + 1, rom: r.rom / rom, conRel: Math.min(1, r.conRel / v), eccRel: r.eccRel === null ? null : Math.min(1, r.eccRel / e) }))
-  return { ...a, reps, velocityLoss: reps.length > 2 ? 1 - reps[reps.length - 1].conRel : null }
+  const v = heldTempo(keep.map((r) => r.conRel)), e = heldTempo(keep.flatMap((r) => (r.eccRel ? [r.eccRel] : []))), rom = median(keep.map((r) => r.rom))
+  const reps = keep.map((r, i) => ({ ...r, n: i + 1, rom: r.rom / rom, conRel: r.conRel / v, eccRel: r.eccRel === null ? null : r.eccRel / e }))
+  return { ...a, reps, velocityLoss: reps.length > 2 ? Math.max(0, 1 - reps[reps.length - 1].conRel) : null }
 }
 
 /**

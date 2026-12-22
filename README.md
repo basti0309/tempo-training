@@ -2,7 +2,7 @@
 
 Webapp, die mit der Smartphone Kamera die Dauer der konzentrischen und exzentrischen Phase misst. Ziel: aus dem Tempoverlust die Wiederholungen in Reserve (RIR) schätzen und den Satz rechtzeitig stoppen.
 
-Stand: Phase 0, Messprototyp. Es gibt noch keine RIR Schätzung und kein Stoppsignal.
+Stand: Messprototyp mit erster Ansage. Die Stoppregel ist nur in der Simulation geprüft, Tests mit echten Sätzen stehen aus.
 
 ## Entscheidungen
 
@@ -13,6 +13,13 @@ Stand: Phase 0, Messprototyp. Es gibt noch keine RIR Schätzung und kein Stoppsi
 * Nach dem Satz bestätigt der Nutzer die vorgeschlagene Zahl und gibt sein gefühltes RIR ein.
 * Das Stoppsignal kommt nach der letzten Wiederholung.
 * Start lokal. Datensätze tragen schon Kennung, Besitzer und Zeitstempel für eine spätere Synchronisierung.
+
+## Ansage zum Aufhören
+
+* Bezug ist das eigene Tempo im Satz (höchstes über drei Wiederholungen gehaltenes), maximales Tempo ist keine Voraussetzung.
+* Deutlich langsamer heißt: mehr als die eigene Schwankung in diesem Satz, mindestens 18 %, und in zwei Wiederholungen nacheinander oder einmal sehr stark.
+* Mit weniger als drei passenden Sätzen einer Übung meldet die App nur diese Verlangsamung.
+* Danach stoppt sie bei der Verlangsamung, bei der bisher laut Bestätigung das Ziel RIR erreicht war (Median der letzten acht passenden Sätze).
 
 ## Befehle
 
@@ -37,8 +44,8 @@ Ziel: Zählung in jedem Satz richtig oder um höchstens 1 falsch, Phasendauer h�
 
 ## Phasen
 
-0. Messprototyp (aktuell)
+0. Messprototyp (aktuell im Test)
 1. Tagebuch mit Übungsverlauf
-2. RIR Modell je Übung aus bestätigten Sätzen, Stoppsignal
+2. RIR Modell und Stoppsignal (erste Fassung vorhanden)
 3. Fortschritt je Übung
 4. Weitere Übungen, Exzentrik als zusätzliches Signal prüfen

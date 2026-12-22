@@ -1,5 +1,6 @@
 import { openDB, type DBSchema } from 'idb'
 import { BODY } from '../core/exercises'
+import type { PastSet } from '../core/fatigue'
 import type { ExerciseId, PoseFrame, SetAnalysis } from '../core/types'
 
 export interface SetRecord {
@@ -24,6 +25,9 @@ export interface SetRecord {
   /** Angabe nach dem Satz, Grundlage der späteren RIR Kalibrierung */
   feltRir: number | null
   toFailure: boolean
+  /** Ziel RIR und Wiederholung, nach der die App gewarnt oder gestoppt hat. Fehlt in älteren Sätzen. */
+  targetRir?: number | null
+  signal?: { kind: 'stop' | 'slower'; rep: number } | null
   note: string
 }
 
@@ -61,7 +65,7 @@ export function packFrames(frames: PoseFrame[]): Float32Array {
   return a
 }
 
-export async function saveSet(r: Pick<SetRecord, 'exerciseId' | 'weightKg' | 'source' | 'analysis' | 'measuredReps' | 'liveReps' | 'actualReps' | 'feltRir' | 'toFailure' | 'note'>, frames: PoseFrame[]) {
+export async function saveSet(r: Pick<SetRecord, 'exerciseId' | 'weightKg' | 'source' | 'analysis' | 'measuredReps' | 'liveReps' | 'actualReps' | 'feltRir' | 'toFailure' | 'targetRir' | 'signal' | 'note'>, frames: PoseFrame[]) {
   const now = new Date().toISOString()
   const rec: SetRecord = { ...r, id: crypto.randomUUID(), schema: 1, ownerId: ownerId(), createdAt: now, updatedAt: now, deletedAt: null }
   const tx = (await db).transaction(['sets', 'tracks'], 'readwrite')
@@ -73,6 +77,9 @@ export async function saveSet(r: Pick<SetRecord, 'exerciseId' | 'weightKg' | 'so
 export async function listSets(): Promise<SetRecord[]> {
   return (await (await db).getAllFromIndex('sets', 'createdAt')).filter((s) => !s.deletedAt).reverse()
 }
+
+/** Nur Angaben, aus denen die Stoppregel lernt */
+export const asPast = (s: SetRecord): PastSet => ({ exerciseId: s.exerciseId, tempo: s.analysis.reps.map((r) => r.conRel), reps: s.actualReps, feltRir: s.feltRir, toFailure: s.toFailure })
 
 export async function deleteSet(id: string) {
   const d = await db

@@ -2,14 +2,16 @@ import { useMemo, useState } from 'react'
 import { withoutReps } from '../core/analyze'
 import type { Exercise, PoseFrame, SetAnalysis } from '../core/types'
 import { saveSet } from '../data/db'
+import type { Fired } from './Live'
 import { pct, RepChart, sec, UNSURE, type Unit } from './Chart'
 
 function summary(a: SetAnalysis): string {
   const n = a.reps.length
   if (n < 3 || a.velocityLoss === null) return 'Ab drei Wiederholungen zeigt die App, wie stark dein Tempo sinkt.'
   const p = Math.round(a.velocityLoss * 100)
+  if (p < 15 && Math.min(...a.reps.map((r) => r.conRel)) < 0.75) return 'Dein Tempo hat geschwankt, am Ende warst du wieder in deinem Rhythmus.'
   if (p < 8) return 'Dein Tempo blieb bis zum Ende nahezu gleich.'
-  return `Deine letzte Wiederholung war ${p} % langsamer als deine schnellsten.`
+  return `Deine letzte Wiederholung war ${p} % langsamer als dein Rhythmus in diesem Satz.`
 }
 
 const QUALITY = {
@@ -36,7 +38,7 @@ export function SetView({ exercise, weightKg, analysis: a }: { exercise: Exercis
           <button role="radio" aria-checked={unit === 'sekunden'} onClick={() => setUnit('sekunden')}>Sekunden</button>
         </div>
         <RepChart reps={a.reps} unit={unit} />
-        <p className="muted small">{unit === 'tempo' ? '100 % entspricht dem Mittel deiner zwei schnellsten Wiederholungen.' : 'Lange Balken bedeuten langsame Bewegung.'}</p>
+        <p className="muted small">{unit === 'tempo' ? '100 % ist dein eigener Rhythmus: das höchste Tempo, das du über drei Wiederholungen gehalten hast.' : 'Lange Balken bedeuten langsame Bewegung.'}</p>
         <details><summary>Alle Werte</summary>
           <table><thead><tr><th>Wdh.</th><th>Konz.</th><th>Exz.</th><th>Tempo</th><th>Umfang</th></tr></thead>
             <tbody>{a.reps.map((r) => <tr key={r.n}><td>{r.n}{r.confidence < UNSURE ? ' (unsicher)' : ''}</td><td>{sec(r.conDur)}</td><td>{sec(r.eccDur)}</td><td>{pct(r.conRel)}</td><td>{pct(r.rom)}</td></tr>)}</tbody>
@@ -47,7 +49,7 @@ export function SetView({ exercise, weightKg, analysis: a }: { exercise: Exercis
   )
 }
 
-export function Result({ exercise, weightKg, analysis, liveReps, frames, source, onDone }: { exercise: Exercise; weightKg: number; analysis: SetAnalysis; liveReps: number | null; frames: PoseFrame[]; source: 'live' | 'video'; onDone: () => void }) {
+export function Result({ exercise, weightKg, analysis, liveReps, targetRir, fired, frames, source, onDone }: { exercise: Exercise; weightKg: number; analysis: SetAnalysis; liveReps: number | null; targetRir: number | null; fired: Fired | null; frames: PoseFrame[]; source: 'live' | 'video'; onDone: () => void }) {
   const measured = analysis.reps.length
   const [removed, setRemoved] = useState<number[]>([]), [missed, setMissed] = useState(0)
   const [rir, setRir] = useState<number | 'fail' | null>(null), [note, setNote] = useState('')
@@ -66,7 +68,7 @@ export function Result({ exercise, weightKg, analysis, liveReps, frames, source,
     if (rir === null) return
     setState('busy')
     try {
-      await saveSet({ exerciseId: exercise.id, weightKg, source, analysis: final, measuredReps: measured, liveReps, actualReps: total, feltRir: rir === 'fail' ? 0 : rir, toFailure: rir === 'fail', note: note.trim() }, frames)
+      await saveSet({ exerciseId: exercise.id, weightKg, source, analysis: final, measuredReps: measured, liveReps, actualReps: total, feltRir: rir === 'fail' ? 0 : rir, toFailure: rir === 'fail', targetRir, signal: fired, note: note.trim() }, frames)
       onDone()
     } catch { setState('error') }
   }
