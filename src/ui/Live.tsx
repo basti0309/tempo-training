@@ -8,7 +8,13 @@ import { sound } from './audio'
 
 /** Ohne neue Wiederholung endet der Satz nach dieser Zeit von selbst */
 const AUTO_END = 12
-type Stage = 'loading' | 'ready' | 'countdown' | 'running'
+/** Erst ab so vielen Wiederholungen. Davor könnte es noch eine Bewegung beim Aufbauen gewesen sein. */
+const AUTO_MIN = 3
+/** So viele Sekunden vor der ersten Wiederholung bleiben im Speicher */
+const LEAD = 15
+/** Nach so langer Pause gilt ein Beginn mit weniger als AUTO_MIN Wiederholungen als Fehlstart */
+const FALSE_START = 25
+type Stage = 'loading' | 'waiting' | 'running'
 
 
 function cameraError(e: unknown): string {
@@ -24,7 +30,6 @@ export function Live({ settings, onDone, onCancel }: { settings: Settings; onDon
   const stage = useRef<Stage>('loading'), frames = useRef<PoseFrame[]>([])
   const finish = useRef<() => void>(() => {})
   const [view, setView] = useState<Stage>('loading')
-  const [count, setCount] = useState(0)
   const [live, setLive] = useState<SetAnalysis | null>(null)
   const [info, setInfo] = useState({ fps: 0, ms: 0, seen: false, delegate: '' })
   const [error, setError] = useState('')
@@ -32,13 +37,13 @@ export function Live({ settings, onDone, onCancel }: { settings: Settings; onDon
 
   useEffect(() => {
     let alive = true, stream: MediaStream | null = null, tracker: PoseTracker | null = null, lock: WakeLockSentinel | null = null
-    let handle = 0, lastAnalysis = 0, lastInfo = 0, repCount = 0, lastRepAt = 0, prev = 0, dtAvg = 33
+    let handle = 0, lastAnalysis = 0, lastInfo = 0, repCount = 0, lastRepAt = 0, seenSince = 0, lostSince = 0, greeted = false, prev = 0, dtAvg = 33
     const ex = exerciseById(settings.exerciseId), v = video.current!
     const keepAwake = async () => { try { lock = await navigator.wakeLock?.request('screen') } catch { /* Energiesparmodus */ } }
 
     finish.current = () => {
       if (!alive || stage.current !== 'running') return
-      stage.current = 'ready'; sound.end(); onDone(frames.current)
+      stage.current = 'loading'; sound.end(); onDone(frames.current)
     }
     const visibility = () => {
       if (document.hidden) finish.current()
@@ -56,15 +61,23 @@ export function Live({ settings, onDone, onCancel }: { settings: Settings; onDon
       try { f = tracker.detect(v, t) } catch (e) { alive = false; setError(cameraError(e)); return }
       draw(f)
       if (now - lastInfo > 500) { lastInfo = now; setInfo({ fps: Math.round(1000 / dtAvg), ms: Math.round(tracker.inferenceMs), seen: !!f.lm, delegate: tracker.delegate }) }
-      if (stage.current !== 'running') return
-      frames.current.push(f)
+      // Ein Ton meldet einmal, dass die Person erkannt ist. So muss niemand auf das Display schauen.
+      if (f.lm) { lostSince = 0; seenSince ||= t } else { seenSince = 0; lostSince ||= t; if (t - lostSince > 3 && repCount === 0) greeted = false }
+      if (!greeted && seenSince && t - seenSince > 1) { greeted = true; sound.ready() }
+
+      const buf = frames.current
+      buf.push(f)
       if (now - lastAnalysis < 150) return
       lastAnalysis = now
+      const from = repCount === 0 ? t - LEAD : repCount < AUTO_MIN && t - lastRepAt > FALSE_START ? t - LEAD : 0
+      if (from && buf[0].t < from) frames.current = buf.filter((x) => x.t >= from)
       const a = analyzeSet(ex, frames.current, { live: true })
       if (a.reps.length > repCount) { sound.rep(); lastRepAt = t }
       repCount = a.reps.length
       setLive(a)
-      if (repCount > 0 && t - lastRepAt > AUTO_END) finish.current()
+      const next = repCount > 0 ? 'running' : 'waiting'
+      if (stage.current !== next) go(next)
+      if (repCount >= AUTO_MIN && t - lastRepAt > AUTO_END) finish.current()
     }
 
     const draw = (f: PoseFrame) => {
@@ -94,7 +107,7 @@ export function Live({ settings, onDone, onCancel }: { settings: Settings; onDon
         await v.play()
         await keepAwake()
         handle = v.requestVideoFrameCallback(onFrame)
-        go('ready')
+        go('waiting')
       } catch (e) { if (alive) { setError(cameraError(e)); stop() } }
     })()
     document.addEventListener('visibilitychange', visibility)
@@ -103,35 +116,26 @@ export function Live({ settings, onDone, onCancel }: { settings: Settings; onDon
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  useEffect(() => {
-    if (view !== 'countdown') return
-    if (count === 0) { sound.go(); frames.current = []; setLive(null); go('running'); return }
-    if (count <= 3) sound.tick()
-    const id = setTimeout(() => setCount((c) => c - 1), 1000)
-    return () => clearTimeout(id)
-  }, [view, count])
-
   const reps = live?.reps ?? [], last = reps[reps.length - 1]
   return (
     <div className={`live ${view}`}>
       <video ref={video} playsInline muted />
       <div className="stage">
         <canvas ref={canvas} aria-label="Kamerabild mit erkannten Körperpunkten" />
-        {view === 'countdown' && <div className="count" aria-live="assertive">{count}</div>}
       </div>
       <div className="panel">
         {error ? <><p role="alert">{error}</p><button onClick={onCancel}>Zurück</button></>
           : view === 'loading' ? <><p>Kamera und Modell werden geladen …</p><button className="quiet" onClick={onCancel}>Abbrechen</button></>
-          : view === 'ready' ? <>
-              <p>Stell das iPhone fest auf. {exerciseById(settings.exerciseId).hint}</p>
-              <p className="muted small">{info.seen ? 'Person erkannt' : 'Noch keine Person im Bild'} · {info.fps} Bilder/s · {info.ms} ms · {info.delegate}</p>
+          : view === 'waiting' ? <>
+              <h1>{info.seen ? 'Leg einfach los' : 'Stell dich ins Bild'}</h1>
+              <p>Die Messung startet mit deiner ersten Wiederholung. Ein Ton sagt dir vorher, dass du erkannt wirst.</p>
+              <p className="muted small">{exerciseById(settings.exerciseId).hint}</p>
+              <p className="muted small">{info.fps} Bilder/s · {info.ms} ms · {info.delegate}</p>
               {info.fps > 0 && info.fps < 15 && <p className="warn">Zu wenige Bilder pro Sekunde. Wähle auf der Startseite das schnelle Modell.</p>}
-              <button className="primary" onClick={() => { setCount(settings.countdown); go('countdown') }}>Satz starten</button>
-              <button className="quiet" onClick={onCancel}>Abbrechen</button>
+              <button className="quiet full" onClick={onCancel}>Abbrechen</button>
             </>
-          : view === 'countdown' ? <><p>Geh in Position. Der lange Ton startet die Messung.</p><button onClick={() => go('ready')}>Anhalten</button></>
           : <>
-              <div className="big" aria-live="polite"><strong>{reps.length}</strong><span>{last ? `${last.conDur.toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} s` : info.seen ? 'Bereit' : 'Suche dich …'}</span></div>
+              <div className="big" aria-live="polite"><strong>{reps.length}</strong><span>{last ? `${last.conDur.toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} s` : ''}</span></div>
               <div className="livebars" aria-hidden="true">{reps.slice(-16).map((r) => <i key={r.n} style={{ height: `${Math.max(6, r.conRel * 100)}%` }} />)}</div>
               <button className="primary" onClick={() => finish.current()}>Satz beenden</button>
             </>}

@@ -28,6 +28,8 @@ export interface Phase {
   done: boolean
   /** Dauer der mittleren 80 % des Wegs. Rauscht deutlich weniger als die Gesamtdauer und trägt den Tempovergleich. */
   core: number
+  /** Läuft ohne Halt durch den Bewegungsbereich, etwa beim Aufstehen */
+  through?: boolean
 }
 
 export interface ChannelResult {
@@ -126,9 +128,14 @@ function makePhase(s: Signal, a: number, b: number, last: boolean): Phase {
   for (let i = a; i <= b; i++) peak = Math.max(peak, dir * s.v[i])
   const thr = V_EDGE * peak
   // Rand suchen von 15 % und 85 % des Wegs nach außen. Langsame Stellen in der Mitte bleiben Teil der Phase.
-  let i15 = a, i85 = b
-  for (let i = a; i <= b; i++) if (dir * (s.y[i] - s.y[a]) >= 0.15 * rom) { i15 = i; break }
-  for (let i = b; i >= a; i--) if (dir * (s.y[i] - s.y[a]) <= 0.85 * rom) { i85 = i; break }
+  // Zählt ab dem letzten Verlassen der Startposition, damit Warten und Zurechtrücken davor nicht zur Phase gehören.
+  const way = (i: number) => (dir * (s.y[i] - s.y[a])) / rom
+  let mid = a
+  while (mid < b && way(mid) < 0.5) mid++
+  for (let i = b; i > mid; i--) if (way(i) < 0.35) { mid = i; break }
+  let i15 = mid, i85 = mid
+  while (i15 > a && way(i15) > 0.15) i15--
+  while (i85 < b && way(i85) < 0.85) i85++
   let p = i15, q = i85
   while (p > a && dir * s.v[p] > thr) p--
   while (q < b && dir * s.v[q] > thr) q++
@@ -152,10 +159,48 @@ function makePhase(s: Signal, a: number, b: number, last: boolean): Phase {
   }
 }
 
-function phasesOf(s: Signal, delta: number): Phase[] {
+/** Übliche untere und obere Endposition des Satzes */
+interface Levels { lo: number; hi: number }
+
+/**
+ * Hinlegen, an die Stange springen oder Ablegen geht oft ohne Umkehr in eine Wiederholung über.
+ * Dann wird die Phase auf den üblichen Bewegungsbereich gekürzt.
+ */
+function trim(s: Signal, a: number, b: number, { lo, hi }: Levels): { a: number; b: number; through: boolean } {
+  const R = hi - lo, up = s.y[b] > s.y[a]
+  const from = up ? lo : hi, d = up ? 1 : -1
+  // Weg entlang der Bewegung, 0 = übliche Startposition, 1 = übliche Endposition
+  const w = (i: number) => (d * (s.y[i] - from)) / R
+  const slow = 0.15 * R
+  // Ohne kurzes Abbremsen an der Endposition ist es eine durchgehende andere Bewegung
+  let through = false
+  if (w(a) < -0.15 && w(b) > 0.6) {
+    const far = w(a) < -0.5
+    let i = b
+    while (i > a && w(i) > 0.06) i--
+    while (i > a && w(i) > -0.15 && d * s.v[i] > slow) i--
+    through ||= far && d * s.v[i] > slow
+    a = i
+  }
+  if (w(b) > 1.15 && w(a) < 0.4) {
+    const far = w(b) > 1.5
+    let i = a
+    while (i < b && w(i) < 0.94) i++
+    while (i < b && w(i) < 1.15 && d * s.v[i] > slow) i++
+    through ||= far && d * s.v[i] > slow
+    b = i
+  }
+  return { a, b, through }
+}
+
+function phasesOf(s: Signal, delta: number, levels?: Levels): Phase[] {
   const tp = turningPoints(s.y, delta)
   const out: Phase[] = []
-  for (let i = 1; i < tp.length; i++) out.push(makePhase(s, tp[i - 1].i, tp[i].i, i === tp.length - 1))
+  for (let i = 1; i < tp.length; i++) {
+    const p0 = tp[i - 1].i, p1 = tp[i].i
+    const { a, b, through } = levels ? trim(s, p0, p1, levels) : { a: p0, b: p1, through: false }
+    if (b > a) out.push({ ...makePhase(s, a, b, i === tp.length - 1 && b === p1), through })
+  }
   return out
 }
 
@@ -176,10 +221,10 @@ export function analyzeChannel(def: ChannelDef, ex: Exercise, frames: PoseFrame[
   if (!s) return null
   let ph = phasesOf(s, def.minAmp * 0.6)
   const first = consistent(ph.filter((p) => p.dir > 0 && p.rom >= def.minAmp))
-  if (first.length >= 2) ph = phasesOf(s, Math.max(def.minAmp * 0.6, 0.35 * median(first.map((p) => p.rom))))
+  if (first.length >= 2) ph = phasesOf(s, Math.max(def.minAmp * 0.6, 0.35 * median(first.map((p) => p.rom))), { lo: median(first.map((p) => p.from)), hi: median(first.map((p) => p.to)) })
   const eccFirst = ex.order === 'eccentric-first'
   const candidates = ph.filter((p, i) => {
-    if (p.dir < 0 || p.rom < def.minAmp) return false
+    if (p.dir < 0 || p.rom < def.minAmp || p.through) return false
     if (!eccFirst) return true
     const before = ph[i - 1]
     return !!before && before.rom >= 0.6 * p.rom
@@ -227,7 +272,15 @@ function anchored(ex: Exercise, frames: PoseFrame[], size: number, spans: [numbe
     for (const i of pair) {
       const pos = spans.map((s) => s.map((t) => anchorAt(frames, i, t)).filter((p): p is [number, number] => !!p))
       const all = pos.flat()
-      if (all.length < 6) continue
+      if (all.length < 6) {
+        // Noch kein verlässlicher Ort bekannt: Der Punkt darf sich zumindest innerhalb der Bewegung nicht verschieben
+        pos.forEach((ps, k) => {
+          if (ps.length < 2) return
+          known[k]++
+          if (Math.hypot(ps[0][0] - ps[1][0], ps[0][1] - ps[1][1]) > 0.13 * size) bad[k]++
+        })
+        continue
+      }
       const mx = median(all.map((p) => p[0])), my = median(all.map((p) => p[1]))
       pos.forEach((ps, k) => {
         if (!ps.length) return
@@ -300,7 +353,7 @@ export function analyzeSet(ex: Exercise, frames: PoseFrame[], opts: { live?: boo
     })
   }
   const con = (o: Vote) => o.c.con[o.i]
-  const ecc = (o: Vote) => { const e = o.c.ecc[o.i]; return e && e.done ? e : null }
+  const ecc = (o: Vote) => { const e = o.c.ecc[o.i]; return e && e.done && !e.through ? e : null }
   const conCov = (o: Vote) => con(o).coverage, eccCov = (o: Vote) => ecc(o)?.coverage ?? 0
   const conDur = fuse((o) => con(o).end - con(o).start, conCov)
   const eccDur = fuse((o) => { const e = ecc(o); return e ? e.end - e.start : null }, eccCov)

@@ -12,8 +12,7 @@ function tone(freq: number, at: number, dur: number, gain = 0.5) {
   o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + dur)
 }
 export const sound = {
-  tick: () => tone(660, 0, 0.1, 0.35),
-  go: () => { tone(880, 0, 0.35) },
+  ready: () => { tone(523, 0, 0.12, 0.35); tone(784, 0.13, 0.2, 0.35) },
   rep: () => tone(990, 0, 0.12),
   end: () => { tone(660, 0, 0.18); tone(440, 0.2, 0.35) },
 }

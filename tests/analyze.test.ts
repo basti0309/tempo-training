@@ -3,7 +3,7 @@ import { analyzeSet, withoutReps } from '../src/core/analyze'
 import { EXERCISES, exerciseById } from '../src/core/exercises'
 import { PersonLock } from '../src/core/personLock'
 import type { PoseFrame } from '../src/core/types'
-import { simulate, type Cam, type Truth } from './sim'
+import { ENTER_TIME, simulate, type Cam, type Truth } from './sim'
 
 const con = [0.8, 0.8, 0.85, 0.9, 1.0, 1.15, 1.4, 1.9]
 const reps: Truth[] = con.map((c, i) => ({ con: c, ecc: 1.2 + 0.05 * i, pauseTop: 0.3, pauseBottom: i % 2 ? 0.05 : 0.3 }))
@@ -32,6 +32,17 @@ describe.each(EXERCISES)('$name', (ex) => {
       const cam = { az, el: 15, seed: az + 3, aim: 1.1, dist: 3.5 }
       const a = analyzeSet(ex, join(simulate(other, one, cam), simulate(ex.id, reps, cam), simulate(other, one, cam)))
       expect(a.reps.length, `az ${az}`).toBe(8)
+    }
+  })
+  test('erkennt den Satzbeginn selbst, auch wenn man erst in Position geht', () => {
+    for (const az of [0, 45, 90, 150]) for (const el of [0, 25]) {
+      const f = simulate(ex.id, reps, { az, el, enter: true, aim: 1.1, dist: 3.8, seed: az + el })
+      const a = analyzeSet(ex, f), where = `az ${az} el ${el}`
+      expect(a.reps.length, where).toBe(8)
+      // Das Hinlegen darf die erste Absenkphase nicht verlängern, das Aufstehen die letzte nicht
+      for (const i of [0, 7]) { const e = a.reps[i].eccDur; if (e !== null) { expect(e, where).toBeGreaterThan(0.7); expect(e, where).toBeLessThan(2.1) } }
+      const early = f.filter((x) => x.t < ENTER_TIME + 1.2)
+      expect(analyzeSet(ex, early, { live: true }).reps.length, `${where} vor der ersten Wiederholung`).toBe(0)
     }
   })
   test('zählt live zügig und ohne Doppelzählung', () => {

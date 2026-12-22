@@ -9,8 +9,8 @@ import { Result, SetView } from './Result'
 import { VideoFile } from './VideoFile'
 import { unlockAudio } from './audio'
 
-export interface Settings { exerciseId: ExerciseId; weightKg: number; countdown: number; facing: 'environment' | 'user'; model: ModelSize }
-const DEFAULTS: Settings = { exerciseId: 'pushup', weightKg: 0, countdown: 10, facing: 'environment', model: 'full' }
+export interface Settings { exerciseId: ExerciseId; weightKg: number; facing: 'environment' | 'user'; model: ModelSize }
+const DEFAULTS: Settings = { exerciseId: 'pushup', weightKg: 0, facing: 'environment', model: 'full' }
 const load = (): Settings => { try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem('settings') ?? '{}') } } catch { return DEFAULTS } }
 
 type Screen = { name: 'home' } | { name: 'live' } | { name: 'video'; file: File } | { name: 'result'; frames: PoseFrame[]; source: 'live' | 'video' } | { name: 'set'; set: SetRecord }
@@ -46,11 +46,8 @@ export function App() {
       </div>
       <p className="muted">{ex.hint}</p>
       <div className="fields">
-        <label>{s.exerciseId === 'pushup' || s.exerciseId === 'pullup' ? 'Zusatzgewicht in kg' : 'Gewicht in kg'}
+        <label className="wide">{s.exerciseId === 'pushup' || s.exerciseId === 'pullup' ? 'Zusatzgewicht in kg' : 'Gewicht in kg'}
           <input id="weight" type="number" inputMode="decimal" min={0} step={0.5} value={s.weightKg || ''} placeholder="0" onChange={(e) => set('weightKg', Math.max(0, +e.target.value || 0))} />
-        </label>
-        <label>Vorlauf
-          <select id="countdown" value={s.countdown} onChange={(e) => set('countdown', +e.target.value)}>{[3, 5, 10, 15, 20, 30].map((n) => <option key={n} value={n}>{n} Sekunden</option>)}</select>
         </label>
         <label>Kamera
           <select id="facing" value={s.facing} onChange={(e) => set('facing', e.target.value as Settings['facing'])}><option value="environment">Rückseite</option><option value="user">Vorderseite</option></select>
@@ -59,7 +56,7 @@ export function App() {
           <select id="model" value={s.model} onChange={(e) => set('model', e.target.value as ModelSize)}><option value="full">Genau</option><option value="lite">Schnell</option></select>
         </label>
       </div>
-      <button className="primary" onClick={() => { unlockAudio(); setScreen({ name: 'live' }) }}>Kamera öffnen</button>
+      <button className="primary" onClick={() => { unlockAudio(); setScreen({ name: 'live' }) }}>Satz starten</button>
       <label className="filebtn">Video auswerten
         <input id="file" type="file" accept="video/*" onChange={(e) => { const f = e.target.files?.[0]; if (f) setScreen({ name: 'video', file: f }) }} />
       </label>

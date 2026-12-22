@@ -9,6 +9,7 @@ Stand: Phase 0, Messprototyp. Es gibt noch keine RIR Schätzung und kein Stoppsi
 * Übungen zum Start: Liegestütze, Klimmzüge, Bankdrücken, Langhantelrudern, Front Squats
 * Gemessen wird Zeit. Das Tempo wird nur innerhalb eines Satzes verglichen, daher sind weder Maßstab noch exakter Winkel nötig. Die Kamera muss während des Satzes stehen.
 * Kein Messbereich. Läuft jemand durchs Bild, werden diese Bilder verworfen.
+* Kein Vorlauf. Die Messung startet mit der ersten erkannten Wiederholung, der Weg in die Position wird herausgerechnet.
 * Nach dem Satz bestätigt der Nutzer die vorgeschlagene Zahl und gibt sein gefühltes RIR ein.
 * Das Stoppsignal kommt nach der letzten Wiederholung.
 * Start lokal. Datensätze tragen schon Kennung, Besitzer und Zeitstempel für eine spätere Synchronisierung.

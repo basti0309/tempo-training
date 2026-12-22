@@ -4,6 +4,7 @@ import type { ExerciseId, PoseFrame, Pt, Pt3 } from '../src/core/types'
 type V = [number, number, number] // x seitlich, y nach oben, z nach vorn, Meter
 const add = (a: V, b: V, k = 1): V => [a[0] + k * b[0], a[1] + k * b[1], a[2] + k * b[2]]
 
+export const ENTER_TIME = 3.7
 export function rng(seed: number) {
   let s = seed >>> 0
   const u = () => { s = (s + 0x6d2b79f5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
@@ -53,11 +54,23 @@ function body(ex: ExerciseId, p: number): Record<number, V> {
   return o
 }
 
-export interface Cam { az: number; el: number; roll?: number; dist?: number; fps?: number; noise?: number; worldNoise?: number; drop?: number; hide?: number[]; shake?: number; seed?: number; /** Höhe der Bildmitte in Metern */ aim?: number }
+function standing(): Record<number, V> {
+  const o: Record<number, V> = {}
+  for (const [s, side] of [[-1, 0], [1, 1]] as const) {
+    o[11 + side] = [0.2 * s, 1.43, 0.3]; o[13 + side] = [0.25 * s, 1.14, 0.28]; o[15 + side] = [0.26 * s, 0.88, 0.35]
+    o[23 + side] = [0.12 * s, 0.92, 0.3]; o[25 + side] = [0.12 * s, 0.5, 0.32]; o[27 + side] = [0.12 * s, 0.08, 0.3]
+  }
+  return o
+}
+/** 1,5 s stehen, 1,5 s in Position gehen, 0,7 s warten; am Ende umgekehrt */
+const ENTER = ENTER_TIME
+
+export interface Cam { az: number; el: number; roll?: number; dist?: number; fps?: number; noise?: number; worldNoise?: number; drop?: number; hide?: number[]; shake?: number; seed?: number; /** Höhe der Bildmitte in Metern */ aim?: number; /** Vorher in Position gehen, danach aufstehen */ enter?: boolean }
 
 export function simulate(ex: ExerciseId, reps: Truth[], cam: Cam): PoseFrame[] {
   const { u, n } = rng(cam.seed ?? 1)
-  const tl = timeline(ex, reps), fps = cam.fps ?? 30, dist = cam.dist ?? 3
+  const base = timeline(ex, reps), E = cam.enter ? ENTER : 0, stand = standing()
+  const tl = { total: base.total + 2 * E }, fps = cam.fps ?? 30, dist = cam.dist ?? 3
   const az = (cam.az * Math.PI) / 180, el = (cam.el * Math.PI) / 180, ro = ((cam.roll ?? 0) * Math.PI) / 180
   const c0: V = [0, cam.aim ?? (ex === 'pullup' ? 1.5 : ex === 'frontsquat' || ex === 'row' ? 0.9 : 0.5), 0]
   const out: PoseFrame[] = []
@@ -65,7 +78,11 @@ export function simulate(ex: ExerciseId, reps: Truth[], cam: Cam): PoseFrame[] {
   // Rauschen ist zeitlich korreliert, wie bei echten Posenmodellen
   const ns = Array.from({ length: 33 }, () => [0, 0, 0, 0, 0])
   for (let t = 0; t < tl.total; t += (1 / fps) * (0.8 + 0.4 * u())) {
-    const b = body(ex, tl.at(t))
+    const b = body(ex, base.at(Math.max(0, Math.min(base.total, t - E))))
+    if (E) {
+      const k = Math.min(minJerk((t - 1.5) / 1.5), minJerk((tl.total - 1.5 - t) / 1.5))
+      for (const i of Object.keys(b)) b[+i] = add(stand[+i], add(b[+i], stand[+i], -1), k)
+    }
     const lm: Pt[] = Array.from({ length: 33 }, () => ({ x: 0, y: 0, v: 0 }))
     const world: Pt3[] = Array.from({ length: 33 }, () => ({ x: 0, y: 0, z: 0 }))
     const sx = (cam.shake ?? 0) * Math.sin(5 * t), sy = (cam.shake ?? 0) * Math.sin(7 * t + 1)
