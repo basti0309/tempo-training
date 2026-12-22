@@ -1,0 +1,343 @@
+/**
+ * Wiederholungen und Phasendauern aus Posen, ohne Maßstab und ohne festen Kamerawinkel.
+ *
+ * Gemessen wird Zeit. Tempo ist Bewegungsumfang im Bild geteilt durch Dauer und wird nur
+ * innerhalb eines Satzes verglichen. Solange die Kamera steht, kürzt sich die Perspektive heraus.
+ * Jede Übung liefert mehrere Signale. Sie werden getrennt ausgewertet und stimmen dann ab.
+ */
+import { BODY } from './exercises'
+import type { ChannelDef, Exercise, PoseFrame, Rep, SetAnalysis } from './types'
+
+const RATE = 60
+const SIGMA = 0.07
+/** Bis zu dieser Lücke gilt ein interpolierter Wert noch als gemessen */
+const MAX_GAP = 0.2
+/** Eine Phase endet, wenn die Geschwindigkeit unter diesen Anteil ihres Spitzenwerts fällt */
+const V_EDGE = 0.1
+/** So lange muss die Endposition gehalten werden, bis die laufende Wiederholung zählt */
+const HOLD = 0.12
+
+export interface Phase {
+  dir: 1 | -1
+  start: number
+  end: number
+  rom: number
+  from: number
+  to: number
+  coverage: number
+  done: boolean
+  /** Dauer der mittleren 80 % des Wegs. Rauscht deutlich weniger als die Gesamtdauer und trägt den Tempovergleich. */
+  core: number
+}
+
+export interface ChannelResult {
+  id: string
+  con: Phase[]
+  ecc: (Phase | null)[]
+  score: number
+  coverage: number
+}
+
+export const median = (a: number[]) => {
+  if (!a.length) return NaN
+  const s = [...a].sort((x, y) => x - y), m = s.length >> 1
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2
+}
+
+export function bodySize(frames: PoseFrame[]): number {
+  const sizes: number[] = []
+  for (const f of frames) {
+    if (!f.lm) continue
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity
+    for (const i of BODY) {
+      const p = f.lm[i]
+      if (p.v < 0.5) continue
+      x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y)
+    }
+    if (x1 > x0) sizes.push(Math.hypot(x1 - x0, y1 - y0))
+  }
+  return median(sizes) || 1
+}
+
+interface Signal { t0: number; y: Float64Array; v: Float64Array; ok: Uint8Array; noise: number; coverage: number }
+
+/** Gleichmäßig abtasten, Ausreißer entfernen, glätten ohne Zeitversatz. */
+export function buildSignal(t: number[], x: (number | null)[]): Signal | null {
+  const kt: number[] = [], kx: number[] = []
+  for (let i = 0; i < t.length; i++) {
+    const v = x[i]
+    if (v === null || !Number.isFinite(v) || (kt.length && t[i] <= kt[kt.length - 1])) continue
+    kt.push(t[i]); kx.push(v)
+  }
+  if (kt.length < 8) return null
+  const mx = kx.map((v, i) => (i === 0 || i === kx.length - 1 ? v : median([kx[i - 1], v, kx[i + 1]])))
+  const t0 = t[0], n = Math.floor((t[t.length - 1] - t0) * RATE) + 1
+  const raw = new Float64Array(n), ok = new Uint8Array(n)
+  let j = 0, covered = 0
+  for (let i = 0; i < n; i++) {
+    const ti = t0 + i / RATE
+    while (j < kt.length - 2 && kt[j + 1] < ti) j++
+    const a = kt[j], b = kt[j + 1]
+    const r = Math.max(0, Math.min(1, (ti - a) / (b - a)))
+    raw[i] = mx[j] + r * (mx[j + 1] - mx[j])
+    ok[i] = b - a <= MAX_GAP && ti >= a - 0.05 && ti <= b + 0.05 ? 1 : 0
+    covered += ok[i]
+  }
+  const half = Math.ceil(3 * SIGMA * RATE)
+  const k = Array.from({ length: 2 * half + 1 }, (_, i) => Math.exp(-0.5 * ((i - half) / (SIGMA * RATE)) ** 2))
+  const y = new Float64Array(n), v = new Float64Array(n)
+  const res: number[] = []
+  for (let i = 0; i < n; i++) {
+    let s = 0, w = 0
+    for (let q = -half; q <= half; q++) {
+      const p = i + q
+      if (p < 0 || p >= n) continue
+      s += raw[p] * k[q + half]; w += k[q + half]
+    }
+    y[i] = s / w
+    if (ok[i]) res.push(Math.abs(raw[i] - y[i]))
+  }
+  for (let i = 0; i < n; i++) {
+    const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1)
+    v[i] = b > a ? ((y[b] - y[a]) * RATE) / (b - a) : 0
+  }
+  return { t0, y, v, ok, noise: 1.48 * (median(res) || 0), coverage: covered / n }
+}
+
+/** Umkehrpunkte: ein Extremum gilt, sobald sich das Signal um delta davon entfernt hat. */
+function turningPoints(y: Float64Array, delta: number): { i: number; hi: boolean }[] {
+  const out: { i: number; hi: boolean }[] = []
+  let lo = 0, hi = 0, dir = 0
+  for (let i = 1; i < y.length; i++) {
+    if (y[i] > y[hi]) hi = i
+    if (y[i] < y[lo]) lo = i
+    if (dir >= 0 && y[i] < y[hi] - delta) { out.push({ i: hi, hi: true }); dir = -1; lo = i }
+    else if (dir <= 0 && y[i] > y[lo] + delta) { out.push({ i: lo, hi: false }); dir = 1; hi = i }
+  }
+  if (dir > 0) out.push({ i: hi, hi: true })
+  if (dir < 0) out.push({ i: lo, hi: false })
+  return out
+}
+
+function makePhase(s: Signal, a: number, b: number, last: boolean): Phase {
+  const dir = s.y[b] > s.y[a] ? 1 : -1
+  const rom = Math.abs(s.y[b] - s.y[a])
+  let peak = 0
+  for (let i = a; i <= b; i++) peak = Math.max(peak, dir * s.v[i])
+  const thr = V_EDGE * peak
+  // Rand suchen von 15 % und 85 % des Wegs nach außen. Langsame Stellen in der Mitte bleiben Teil der Phase.
+  let i15 = a, i85 = b
+  for (let i = a; i <= b; i++) if (dir * (s.y[i] - s.y[a]) >= 0.15 * rom) { i15 = i; break }
+  for (let i = b; i >= a; i--) if (dir * (s.y[i] - s.y[a]) <= 0.85 * rom) { i85 = i; break }
+  let p = i15, q = i85
+  while (p > a && dir * s.v[p] > thr) p--
+  while (q < b && dir * s.v[q] > thr) q++
+  const cross = (level: number, i: number) => {
+    const y1 = dir * (s.y[i] - s.y[a]), y0 = dir * (s.y[i - 1] - s.y[a])
+    return y1 === y0 ? i : i - (y1 - level * rom) / (y1 - y0)
+  }
+  // Letztes Verlassen des unteren und erstes Erreichen des oberen Bereichs
+  let lo = a + 1, hi = b
+  for (let i = i85; i > a; i--) if (dir * (s.y[i - 1] - s.y[a]) < 0.1 * rom) { lo = i; break }
+  for (let i = lo; i <= b; i++) if (dir * (s.y[i] - s.y[a]) >= 0.9 * rom) { hi = i; break }
+  const core = Math.max(1 / RATE, (cross(0.9, hi) - cross(0.1, lo)) / RATE)
+  let c = 0
+  for (let i = p; i <= q; i++) c += s.ok[i]
+  const end = s.y.length - 1
+  return {
+    dir, rom, core, from: s.y[a], to: s.y[b],
+    start: s.t0 + p / RATE, end: s.t0 + q / RATE,
+    coverage: c / (q - p + 1),
+    done: !last || end - q >= HOLD * RATE,
+  }
+}
+
+function phasesOf(s: Signal, delta: number): Phase[] {
+  const tp = turningPoints(s.y, delta)
+  const out: Phase[] = []
+  for (let i = 1; i < tp.length; i++) out.push(makePhase(s, tp[i - 1].i, tp[i].i, i === tp.length - 1))
+  return out
+}
+
+/** Größte Gruppe ähnlicher Wiederholungen. Auf und Absetzen, Griff suchen und Aufstehen fallen heraus. */
+function consistent(con: Phase[]): Phase[] {
+  let best: Phase[] = []
+  for (const r of con) {
+    const g = con.filter((p) =>
+      p.rom > 0.6 * r.rom && p.rom < 1.5 * r.rom &&
+      Math.abs(p.to - r.to) < 0.4 * r.rom && Math.abs(p.from - r.from) < 0.5 * r.rom)
+    if (g.length >= best.length) best = g
+  }
+  return best
+}
+
+export function analyzeChannel(def: ChannelDef, ex: Exercise, frames: PoseFrame[], size: number): ChannelResult | null {
+  const s = buildSignal(frames.map((f) => f.t), frames.map((f) => def.value(f, size)))
+  if (!s) return null
+  let ph = phasesOf(s, def.minAmp * 0.6)
+  const first = consistent(ph.filter((p) => p.dir > 0 && p.rom >= def.minAmp))
+  if (first.length >= 2) ph = phasesOf(s, Math.max(def.minAmp * 0.6, 0.35 * median(first.map((p) => p.rom))))
+  const eccFirst = ex.order === 'eccentric-first'
+  const candidates = ph.filter((p, i) => {
+    if (p.dir < 0 || p.rom < def.minAmp) return false
+    if (!eccFirst) return true
+    const before = ph[i - 1]
+    return !!before && before.rom >= 0.6 * p.rom
+  })
+  const con = consistent(candidates)
+  if (con.length) {
+    // Die laufende Wiederholung zählt erst, wenn sie fast den üblichen Umfang erreicht hat
+    const l = con[con.length - 1]
+    if (l.rom < 0.75 * median(con.map((p) => p.rom))) l.done = l.done && l !== ph[ph.length - 1]
+  }
+  const ecc = con.map((p) => ph[ph.indexOf(p) + (eccFirst ? -1 : 1)] ?? null)
+  const rom = median(con.map((p) => p.rom)) || 0
+  const snr = s.noise > 0 ? rom / s.noise : 100
+  const score = con.length ? s.coverage ** 2 * Math.min(1, snr / 25) : 0
+  return { id: def.id, con, ecc, score, coverage: s.coverage }
+}
+
+const overlap = (a: Phase, b: Phase) =>
+  (Math.min(a.end, b.end) - Math.max(a.start, b.start)) / Math.max(1e-6, Math.min(a.end - a.start, b.end - b.start))
+
+/** Referenztempo: Mittel der zwei schnellsten, damit ein einzelner Messfehler den Satz nicht verschiebt. */
+const fastest = (v: number[]) => {
+  const s = [...v].sort((a, b) => b - a)
+  return s.length < 3 ? s[0] ?? 1 : (s[0] + s[1]) / 2
+}
+
+/** Kleine Abweichungen im Bewegungsumfang sind Rauschen, erst größere zählen. */
+const shrink = (r: number) => (Math.abs(r - 1) <= 0.08 ? 1 : r - 0.08 * Math.sign(r - 1))
+
+/** Ort eines Fixpunkts zur Zeit t, gemittelt über gut 0,2 s */
+function anchorAt(frames: PoseFrame[], i: number, t: number): [number, number] | null {
+  const xs: number[] = [], ys: number[] = []
+  for (const f of frames) {
+    if (f.t < t - 0.12 || f.t > t + 0.12 || !f.lm || f.lm[i].v < 0.5) continue
+    xs.push(f.lm[i].x); ys.push(f.lm[i].y)
+  }
+  return xs.length ? [median(xs), median(ys)] : null
+}
+
+/** Verwirft Bewegungen, bei denen der Fixpunkt der Übung wandert, etwa Loslassen oder Aufstehen. */
+function anchored(ex: Exercise, frames: PoseFrame[], size: number, spans: [number, number][]): boolean[] {
+  const ok = spans.map(() => true)
+  for (const pair of ex.anchors) {
+    const bad = spans.map(() => 0), known = spans.map(() => 0)
+    for (const i of pair) {
+      const pos = spans.map((s) => s.map((t) => anchorAt(frames, i, t)).filter((p): p is [number, number] => !!p))
+      const all = pos.flat()
+      if (all.length < 6) continue
+      const mx = median(all.map((p) => p[0])), my = median(all.map((p) => p[1]))
+      pos.forEach((ps, k) => {
+        if (!ps.length) return
+        known[k]++
+        if (ps.some((p) => Math.hypot(p[0] - mx, p[1] - my) > 0.2 * size)) bad[k]++
+      })
+    }
+    spans.forEach((_, k) => { if (known[k] > 0 && bad[k] === known[k]) ok[k] = false })
+  }
+  return ok
+}
+
+interface Vote { c: ChannelResult; i: number }
+
+export function analyzeSet(ex: Exercise, frames: PoseFrame[], opts: { live?: boolean } = {}): SetAnalysis {
+  const seen = frames.filter((f) => f.lm).length
+  const span = frames.length > 1 ? frames[frames.length - 1].t - frames[0].t : 0
+  const base = { fps: span > 0 ? (frames.length - 1) / span : 0, coverage: frames.length ? seen / frames.length : 0 }
+  const size = bodySize(frames)
+  const res = ex.channels
+    .map((d) => analyzeChannel(d, ex, frames, size))
+    .filter((r): r is ChannelResult => !!r && r.score > 0.02)
+    .sort((a, b) => b.score - a.score)
+  if (!res.length) return { ...base, channels: [], reps: [], velocityLoss: null, quality: 'unbrauchbar' }
+
+  // Gleiche Wiederholung über alle Signale zusammenführen
+  const groups: Vote[][] = []
+  for (const c of res) c.con.forEach((p, i) => {
+    const g = groups.find((g) => !g.some((o) => o.c === c) && overlap(g[0].c.con[g[0].i], p) > 0.5)
+    if (g) g.push({ c, i })
+    else groups.push([{ c, i }])
+  })
+  const total = res.reduce((a, c) => a + c.score, 0)
+  const weight = (g: Vote[]) => g.reduce((a, o) => a + o.c.score, 0)
+  let events = groups.filter((g) => weight(g) >= 0.4 * total)
+  events.sort((a, b) => a[0].c.con[a[0].i].start - b[0].c.con[b[0].i].start)
+  events = events.filter((g) => {
+    const d = g.filter((o) => o.c.con[o.i].done)
+    return opts.live ? weight(d) >= 0.5 * weight(g) : d.length > 0
+  })
+  const fixed = anchored(ex, frames, size, events.map((g) => { const p = g[0].c.con[g[0].i]; return [p.start, p.end] }))
+  events = events.filter((_, i) => fixed[i])
+  if (!events.length) return { ...base, channels: res.map((c) => c.id), reps: [], velocityLoss: null, quality: 'unbrauchbar' }
+
+  // Jedes Signal misst Dauer und Tempo mit eigenem festen Faktor. Faktor am besten Signal ausrichten.
+  const ref = res.reduce((a, c) => (events.filter((g) => g.some((o) => o.c === c)).length >
+    events.filter((g) => g.some((o) => o.c === a)).length + 1 ? c : a), res[0])
+  const get = (g: Vote[], c: ChannelResult) => g.find((o) => o.c === c)
+  const factor = (c: ChannelResult, f: (o: Vote) => number | null) => {
+    const r: number[] = []
+    for (const g of events) {
+      const a = get(g, c), b = get(g, ref)
+      const x = a && f(a), y = b && f(b)
+      if (x && y) r.push(x / y)
+    }
+    return r.length ? median(r) : null
+  }
+  const fuse = (f: (o: Vote) => number | null, cov: (o: Vote) => number) => {
+    const k = new Map(res.map((c) => [c, factor(c, f)]))
+    return events.map((g) => {
+      const vals: { x: number; w: number }[] = []
+      for (const o of g) {
+        const x = f(o), kk = k.get(o.c)
+        if (x && kk) vals.push({ x: x / kk, w: o.c.score * cov(o) ** 2 })
+      }
+      const m = median(vals.map((v) => v.x))
+      const near = vals.filter((v) => Math.abs(v.x - m) <= 0.25 * m)
+      const w = near.reduce((a, v) => a + v.w, 0)
+      return { value: w > 0 ? near.reduce((a, v) => a + v.x * v.w, 0) / w : null, agree: vals.length ? near.length / vals.length : 0 }
+    })
+  }
+  const con = (o: Vote) => o.c.con[o.i]
+  const ecc = (o: Vote) => { const e = o.c.ecc[o.i]; return e && e.done ? e : null }
+  const conCov = (o: Vote) => con(o).coverage, eccCov = (o: Vote) => ecc(o)?.coverage ?? 0
+  const conDur = fuse((o) => con(o).end - con(o).start, conCov)
+  const eccDur = fuse((o) => { const e = ecc(o); return e ? e.end - e.start : null }, eccCov)
+  const conCore = fuse((o) => con(o).core, conCov)
+  const eccCore = fuse((o) => ecc(o)?.core ?? null, eccCov)
+  const rom = fuse((o) => con(o).rom, conCov)
+  const eccRom = fuse((o) => ecc(o)?.rom ?? null, eccCov)
+  const romMed = median(rom.map((r) => r.value ?? NaN).filter(Number.isFinite))
+
+  const raw = events.map((g, i) => {
+    const lead = con(get(g, ref) ?? g[0])
+    const d = conDur[i].value ?? lead.end - lead.start
+    const r = shrink((rom[i].value ?? romMed) / romMed)
+    const e = eccDur[i].value, ec = eccCore[i].value, er = eccRom[i].value
+    const cov = Math.max(...g.map(conCov))
+    return {
+      lead, d, r, e,
+      v: r / (conCore[i].value ?? lead.core),
+      ev: ec && er ? shrink(er / romMed) / ec : null,
+      confidence: Math.max(0, Math.min(1, cov * (0.4 + 0.6 * conCore[i].agree) * Math.min(1, 0.5 + weight(g) / total / 2))),
+    }
+  })
+  const vMax = fastest(raw.map((r) => r.v)), eMax = fastest(raw.flatMap((r) => (r.ev ? [r.ev] : [])))
+  const reps: Rep[] = raw.map((r, i) => ({
+    n: i + 1, conStart: r.lead.start, conEnd: r.lead.end, conDur: r.d, eccDur: r.e, rom: r.r,
+    conRel: Math.min(1, r.v / vMax), eccRel: r.ev === null ? null : Math.min(1, r.ev / eMax), confidence: r.confidence,
+  }))
+  const conf = median(reps.map((r) => r.confidence))
+  const quality = conf >= 0.75 && base.fps >= 15 ? 'gut' : conf >= 0.4 && base.fps >= 10 ? 'eingeschränkt' : 'unbrauchbar'
+  return { ...base, channels: res.map((c) => c.id), reps, velocityLoss: reps.length > 2 ? 1 - reps[reps.length - 1].conRel : null, quality }
+}
+
+/** Entfernt Wiederholungen, die der Nutzer als falsch erkannt markiert hat, und rechnet Tempo und Umfang neu. */
+export function withoutReps(a: SetAnalysis, removed: ReadonlySet<number>): SetAnalysis {
+  if (!removed.size) return a
+  const keep = a.reps.filter((r) => !removed.has(r.n))
+  const v = fastest(keep.map((r) => r.conRel)), e = fastest(keep.flatMap((r) => (r.eccRel ? [r.eccRel] : []))), rom = median(keep.map((r) => r.rom))
+  const reps = keep.map((r, i) => ({ ...r, n: i + 1, rom: r.rom / rom, conRel: Math.min(1, r.conRel / v), eccRel: r.eccRel === null ? null : Math.min(1, r.eccRel / e) }))
+  return { ...a, reps, velocityLoss: reps.length > 2 ? 1 - reps[reps.length - 1].conRel : null }
+}
