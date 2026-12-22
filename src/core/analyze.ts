@@ -9,6 +9,8 @@ import { BODY } from './exercises'
 import { fastest } from './fatigue'
 import type { ChannelDef, Exercise, PoseFrame, Rep, SetAnalysis } from './types'
 
+/** Erhöhen, wenn sich Messwerte ändern. Gespeicherte Sätze werden dann aus ihren Bewegungsdaten neu berechnet. */
+export const MEASURE_VERSION = 2
 const RATE = 60
 const SIGMA = 0.07
 /** Bis zu dieser Lücke gilt ein interpolierter Wert noch als gemessen */

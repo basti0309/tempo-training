@@ -1,6 +1,6 @@
 import { openDB, type DBSchema } from 'idb'
-import { BODY } from '../core/exercises'
-import { withoutReps } from '../core/analyze'
+import { BODY, exerciseById } from '../core/exercises'
+import { analyzeSet, MEASURE_VERSION, withoutReps } from '../core/analyze'
 import type { PastSet } from '../core/fatigue'
 import type { ExerciseId, PoseFrame, SetAnalysis } from '../core/types'
 
@@ -17,6 +17,8 @@ export interface SetRecord {
   weightKg: number
   source: 'live' | 'video'
   analysis: SetAnalysis
+  /** Stand der Messung, mit dem analysis berechnet wurde. Fehlt in den ersten Sätzen. */
+  measure?: number
   /** Ursprünglich von der App gezählt, vor jeder Korrektur. Zeigt, wie gut die Erkennung ist. */
   measuredReps: number
   /** Zuletzt live angezeigte Zahl, null bei Videos. Fehlt in Sätzen vor dieser Version. */
@@ -66,9 +68,45 @@ export function packFrames(frames: PoseFrame[]): Float32Array {
   return a
 }
 
+export function unpackFrames(a: Float32Array): PoseFrame[] {
+  const out: PoseFrame[] = []
+  for (let o = 0; o < a.length; o += STRIDE) {
+    if (Number.isNaN(a[o + 1])) { out.push({ t: a[o], lm: null, world: null }); continue }
+    const lm = Array.from({ length: 33 }, () => ({ x: 0, y: 0, v: 0 })), world = Array.from({ length: 33 }, () => ({ x: 0, y: 0, z: 0 }))
+    BODY.forEach((i, k) => {
+      const q = o + 1 + k * 6
+      lm[i] = { x: a[q], y: a[q + 1], v: a[q + 2] }; world[i] = { x: a[q + 3], y: a[q + 4], z: a[q + 5] }
+    })
+    out.push({ t: a[o], lm, world: Number.isNaN(a[o + 4]) ? null : world })
+  }
+  return out
+}
+
+/**
+ * Berechnet ältere Sätze mit der aktuellen Messung neu, damit das Stopp aus richtigen Werten lernt.
+ * Kommt eine andere Zahl heraus oder hat der Nutzer Messungen gestrichen, bleibt der Satz, wie er ist.
+ */
+export async function refreshSets(): Promise<number> {
+  const d = await db
+  let changed = 0
+  for (const s of await d.getAll('sets')) {
+    if (s.deletedAt || (s.measure ?? 1) >= MEASURE_VERSION) continue
+    const track = await d.get('tracks', s.id)
+    const a = track && s.analysis.reps.length === s.measuredReps ? analyzeSet(exerciseById(s.exerciseId), unpackFrames(track.data)) : null
+    const now = await d.get('sets', s.id)
+    if (!now || now.deletedAt) continue
+    const better = a && a.reps.length === s.measuredReps
+    await d.put('sets', { ...now, measure: MEASURE_VERSION, ...(better && { analysis: a, updatedAt: new Date().toISOString() }) })
+    if (better) changed++
+    // Zwischen zwei Sätzen darf die Oberfläche reagieren
+    await new Promise((r) => setTimeout(r))
+  }
+  return changed
+}
+
 export async function saveSet(r: Pick<SetRecord, 'exerciseId' | 'weightKg' | 'source' | 'analysis' | 'measuredReps' | 'liveReps' | 'actualReps' | 'feltRir' | 'toFailure' | 'targetRir' | 'signal' | 'note'>, frames: PoseFrame[]) {
   const now = new Date().toISOString()
-  const rec: SetRecord = { ...r, id: crypto.randomUUID(), schema: 1, ownerId: ownerId(), createdAt: now, updatedAt: now, deletedAt: null }
+  const rec: SetRecord = { ...r, id: crypto.randomUUID(), schema: 1, measure: MEASURE_VERSION, ownerId: ownerId(), createdAt: now, updatedAt: now, deletedAt: null }
   const tx = (await db).transaction(['sets', 'tracks'], 'readwrite')
   await Promise.all([tx.objectStore('sets').put(rec), tx.objectStore('tracks').put({ id: rec.id, data: packFrames(frames) }), tx.done])
   void navigator.storage?.persist?.()

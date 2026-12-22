@@ -3,7 +3,7 @@ import { finalize } from '../core/analyze'
 import { EXERCISES, exerciseById } from '../core/exercises'
 import type { ExerciseId, PoseFrame, SetAnalysis } from '../core/types'
 import { learn, NEEDED, READABLE, type StopRule } from '../core/fatigue'
-import { asPast, deleteSet, exportAll, listSets, type SetRecord } from '../data/db'
+import { asPast, deleteSet, exportAll, listSets, refreshSets, type SetRecord } from '../data/db'
 import type { ModelSize } from '../pose/tracker'
 import { Live, type Fired } from './Live'
 import { Result, SetView } from './Result'
@@ -22,6 +22,7 @@ export function App() {
   const [sets, setSets] = useState<SetRecord[]>([])
   const refresh = useCallback(() => { listSets().then(setSets, () => setSets([])) }, [])
   useEffect(refresh, [refresh])
+  useEffect(() => { refreshSets().then((n) => { if (n) refresh() }, () => { /* alte Werte bleiben nutzbar */ }) }, [refresh])
   useEffect(() => { try { localStorage.setItem('settings', JSON.stringify(s)) } catch { /* privater Modus */ } }, [s])
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => setS((o) => ({ ...o, [k]: v }))
   const home = () => { refresh(); setScreen({ name: 'home' }) }
