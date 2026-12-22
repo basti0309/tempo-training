@@ -13,17 +13,28 @@ export function rng(seed: number) {
 
 const minJerk = (x: number) => x <= 0 ? 0 : x >= 1 ? 1 : 10 * x ** 3 - 15 * x ** 4 + 6 * x ** 5
 
-export interface Truth { con: number; ecc: number; pauseTop: number; pauseBottom: number; rom?: number }
+export interface Truth {
+  con: number; ecc: number; pauseTop: number; pauseBottom: number; rom?: number
+  /** Hängenbleiben auf halbem Weg, Anteil der Hubdauer */
+  stick?: number
+}
+export interface Seg { d: number; a: number; b: number }
 
 /** Fortschritt p(t): 1 = Ende der Konzentrik */
-export function timeline(ex: ExerciseId, reps: Truth[]) {
+export function timeline(ex: ExerciseId, reps: Truth[], tail: Seg[] = []) {
   const eccFirst = ex !== 'pullup' && ex !== 'row'
-  const seg: { d: number; a: number; b: number }[] = [{ d: 1.5, a: eccFirst ? 1 : 0, b: eccFirst ? 1 : 0 }]
+  const lift = (r: Truth, a: number, b: number): Seg[] => {
+    if (!r.stick) return [{ d: r.con, a, b }]
+    const m = a + 0.45 * (b - a), m2 = a + 0.52 * (b - a), h = (r.con * (1 - r.stick)) / 2
+    return [{ d: h, a, b: m }, { d: r.con * r.stick, a: m, b: m2 }, { d: h, a: m2, b }]
+  }
+  const seg: Seg[] = [{ d: 1.5, a: eccFirst ? 1 : 0, b: eccFirst ? 1 : 0 }]
   for (const r of reps) {
     const bottom = 1 - (r.rom ?? 1)
-    if (eccFirst) seg.push({ d: r.ecc, a: 1, b: bottom }, { d: r.pauseBottom, a: bottom, b: bottom }, { d: r.con, a: bottom, b: 1 }, { d: r.pauseTop, a: 1, b: 1 })
-    else seg.push({ d: r.con, a: 0, b: r.rom ?? 1 }, { d: r.pauseTop, a: r.rom ?? 1, b: r.rom ?? 1 }, { d: r.ecc, a: r.rom ?? 1, b: 0 }, { d: r.pauseBottom, a: 0, b: 0 })
+    if (eccFirst) seg.push({ d: r.ecc, a: 1, b: bottom }, { d: r.pauseBottom, a: bottom, b: bottom }, ...lift(r, bottom, 1), { d: r.pauseTop, a: 1, b: 1 })
+    else seg.push(...lift(r, 0, r.rom ?? 1), { d: r.pauseTop, a: r.rom ?? 1, b: r.rom ?? 1 }, { d: r.ecc, a: r.rom ?? 1, b: 0 }, { d: r.pauseBottom, a: 0, b: 0 })
   }
+  seg.push(...tail)
   seg.push({ d: 1, a: seg[seg.length - 1].b, b: seg[seg.length - 1].b })
   const total = seg.reduce((s, x) => s + x.d, 0)
   return { total, at: (t: number) => { let u = t; for (const s of seg) { if (u <= s.d) return s.a + (s.b - s.a) * (s.d ? minJerk(u / s.d) : 1); u -= s.d } return seg[seg.length - 1].b } }
@@ -65,12 +76,12 @@ function standing(): Record<number, V> {
 /** 1,5 s stehen, 1,5 s in Position gehen, 0,7 s warten; am Ende umgekehrt */
 const ENTER = ENTER_TIME
 
-export interface Cam { az: number; el: number; roll?: number; dist?: number; fps?: number; noise?: number; worldNoise?: number; drop?: number; hide?: number[]; shake?: number; seed?: number; /** Höhe der Bildmitte in Metern */ aim?: number; /** Vorher in Position gehen, danach aufstehen */ enter?: boolean }
+export interface Cam { az: number; el: number; roll?: number; dist?: number; fps?: number; noise?: number; worldNoise?: number; drop?: number; hide?: number[]; shake?: number; seed?: number; /** Höhe der Bildmitte in Metern */ aim?: number; /** Vorher in Position gehen, danach aufstehen */ enter?: boolean; /** Bewegung nach der letzten Wiederholung */ tail?: Seg[]; /** Danach zum iPhone gehen und es in die Hand nehmen */ walkUp?: boolean }
 
 export function simulate(ex: ExerciseId, reps: Truth[], cam: Cam): PoseFrame[] {
   const { u, n } = rng(cam.seed ?? 1)
-  const base = timeline(ex, reps), E = cam.enter ? ENTER : 0, stand = standing()
-  const tl = { total: base.total + 2 * E }, fps = cam.fps ?? 30, dist = cam.dist ?? 3
+  const base = timeline(ex, reps, cam.tail), E = cam.enter ? ENTER : 0, stand = standing()
+  const tl = { total: base.total + 2 * E + (cam.walkUp ? 3 : 0) }, fps = cam.fps ?? 30, dist = cam.dist ?? 3
   const az = (cam.az * Math.PI) / 180, el = (cam.el * Math.PI) / 180, ro = ((cam.roll ?? 0) * Math.PI) / 180
   const c0: V = [0, cam.aim ?? (ex === 'pullup' ? 1.5 : ex === 'frontsquat' || ex === 'row' ? 0.9 : 0.5), 0]
   const out: PoseFrame[] = []
@@ -80,8 +91,10 @@ export function simulate(ex: ExerciseId, reps: Truth[], cam: Cam): PoseFrame[] {
   for (let t = 0; t < tl.total; t += (1 / fps) * (0.8 + 0.4 * u())) {
     const b = body(ex, base.at(Math.max(0, Math.min(base.total, t - E))))
     if (E) {
-      const k = Math.min(minJerk((t - 1.5) / 1.5), minJerk((tl.total - 1.5 - t) / 1.5))
+      const k = Math.min(minJerk((t - 1.5) / 1.5), minJerk((base.total + 2 * E - 1.5 - t) / 1.5))
       for (const i of Object.keys(b)) b[+i] = add(stand[+i], add(b[+i], stand[+i], -1), k)
+      const w = minJerk((t - base.total - 2 * E + 0.7) / 3) * (dist - 0.9)
+      if (cam.walkUp && w > 0) for (const i of Object.keys(b)) b[+i] = add(b[+i], [Math.sin(az), 0, Math.cos(az)], w)
     }
     const lm: Pt[] = Array.from({ length: 33 }, () => ({ x: 0, y: 0, v: 0 }))
     const world: Pt3[] = Array.from({ length: 33 }, () => ({ x: 0, y: 0, z: 0 }))

@@ -17,6 +17,8 @@ export interface SetRecord {
   analysis: SetAnalysis
   /** Ursprünglich von der App gezählt, vor jeder Korrektur. Zeigt, wie gut die Erkennung ist. */
   measuredReps: number
+  /** Zuletzt live angezeigte Zahl, null bei Videos. Fehlt in Sätzen vor dieser Version. */
+  liveReps?: number | null
   /** Vom Nutzer bestätigte Zahl. Kann höher sein als analysis.reps, wenn die App welche verpasst hat. */
   actualReps: number
   /** Angabe nach dem Satz, Grundlage der späteren RIR Kalibrierung */
@@ -59,7 +61,7 @@ export function packFrames(frames: PoseFrame[]): Float32Array {
   return a
 }
 
-export async function saveSet(r: Pick<SetRecord, 'exerciseId' | 'weightKg' | 'source' | 'analysis' | 'measuredReps' | 'actualReps' | 'feltRir' | 'toFailure' | 'note'>, frames: PoseFrame[]) {
+export async function saveSet(r: Pick<SetRecord, 'exerciseId' | 'weightKg' | 'source' | 'analysis' | 'measuredReps' | 'liveReps' | 'actualReps' | 'feltRir' | 'toFailure' | 'note'>, frames: PoseFrame[]) {
   const now = new Date().toISOString()
   const rec: SetRecord = { ...r, id: crypto.randomUUID(), schema: 1, ownerId: ownerId(), createdAt: now, updatedAt: now, deletedAt: null }
   const tx = (await db).transaction(['sets', 'tracks'], 'readwrite')

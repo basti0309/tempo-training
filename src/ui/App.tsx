@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
-import { analyzeSet } from '../core/analyze'
+import { finalize } from '../core/analyze'
 import { EXERCISES, exerciseById } from '../core/exercises'
-import type { ExerciseId, PoseFrame } from '../core/types'
+import type { ExerciseId, PoseFrame, SetAnalysis } from '../core/types'
 import { deleteSet, exportAll, listSets, type SetRecord } from '../data/db'
 import type { ModelSize } from '../pose/tracker'
 import { Live } from './Live'
@@ -13,7 +13,7 @@ export interface Settings { exerciseId: ExerciseId; weightKg: number; facing: 'e
 const DEFAULTS: Settings = { exerciseId: 'pushup', weightKg: 0, facing: 'environment', model: 'full' }
 const load = (): Settings => { try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem('settings') ?? '{}') } } catch { return DEFAULTS } }
 
-type Screen = { name: 'home' } | { name: 'live' } | { name: 'video'; file: File } | { name: 'result'; frames: PoseFrame[]; source: 'live' | 'video' } | { name: 'set'; set: SetRecord }
+type Screen = { name: 'home' } | { name: 'live' } | { name: 'video'; file: File } | { name: 'result'; frames: PoseFrame[]; source: 'live' | 'video'; analysis: SetAnalysis; liveReps: number | null } | { name: 'set'; set: SetRecord }
 
 export function App() {
   const [s, setS] = useState(load)
@@ -26,9 +26,9 @@ export function App() {
   const home = () => { refresh(); setScreen({ name: 'home' }) }
   const ex = exerciseById(s.exerciseId)
 
-  if (screen.name === 'live') return <Live settings={s} onDone={(frames) => setScreen({ name: 'result', frames, source: 'live' })} onCancel={home} />
-  if (screen.name === 'video') return <VideoFile file={screen.file} settings={s} onDone={(frames) => setScreen({ name: 'result', frames, source: 'video' })} onCancel={home} />
-  if (screen.name === 'result') return <Result exercise={ex} weightKg={s.weightKg} source={screen.source} frames={screen.frames} analysis={analyzeSet(ex, screen.frames)} onDone={home} />
+  if (screen.name === 'live') return <Live settings={s} onDone={(frames, live) => setScreen({ name: 'result', frames, source: 'live', analysis: finalize(ex, frames, live).analysis, liveReps: live?.reps.length ?? 0 })} onCancel={home} />
+  if (screen.name === 'video') return <VideoFile file={screen.file} settings={s} onDone={(frames) => setScreen({ name: 'result', frames, source: 'video', analysis: finalize(ex, frames, null).analysis, liveReps: null })} onCancel={home} />
+  if (screen.name === 'result') return <Result exercise={ex} weightKg={s.weightKg} source={screen.source} frames={screen.frames} analysis={screen.analysis} liveReps={screen.liveReps} onDone={home} />
   if (screen.name === 'set') return (
     <main>
       <header className="bar"><button className="quiet" onClick={home}>Zurück</button></header>

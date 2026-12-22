@@ -14,6 +14,8 @@ const SIGMA = 0.07
 const MAX_GAP = 0.2
 /** Eine Phase endet, wenn die Geschwindigkeit unter diesen Anteil ihres Spitzenwerts fällt */
 const V_EDGE = 0.1
+/** So lange muss die Geschwindigkeit niedrig bleiben, damit es als Pause gilt */
+const REST = 0.3
 /** So lange muss die Endposition gehalten werden, bis die laufende Wiederholung zählt */
 const HOLD = 0.12
 
@@ -137,8 +139,17 @@ function makePhase(s: Signal, a: number, b: number, last: boolean): Phase {
   while (i15 > a && way(i15) > 0.15) i15--
   while (i85 < b && way(i85) < 0.85) i85++
   let p = i15, q = i85
-  while (p > a && dir * s.v[p] > thr) p--
-  while (q < b && dir * s.v[q] > thr) q++
+  // Nach außen gehen, bis die Endposition erreicht ist oder die Bewegung wirklich ruht.
+  // Ein einzelner langsamer Moment reicht nicht, sonst würden zähe Wiederholungen zu kurz gemessen.
+  const rest = Math.round(REST * RATE)
+  for (let still = 0; p > a; p--) {
+    if (dir * s.v[p] > thr) still = 0
+    else if (way(p) <= 0.03 || ++still >= rest) { p += Math.max(0, still - 1); break }
+  }
+  for (let still = 0; q < b; q++) {
+    if (dir * s.v[q] > thr) still = 0
+    else if (way(q) >= 0.97 || ++still >= rest) { q -= Math.max(0, still - 1); break }
+  }
   const cross = (level: number, i: number) => {
     const y1 = dir * (s.y[i] - s.y[a]), y0 = dir * (s.y[i - 1] - s.y[a])
     return y1 === y0 ? i : i - (y1 - level * rom) / (y1 - y0)
@@ -213,6 +224,12 @@ function consistent(con: Phase[]): Phase[] {
       Math.abs(p.to - r.to) < 0.4 * r.rom && Math.abs(p.from - r.from) < 0.5 * r.rom)
     if (g.length >= best.length) best = g
   }
+  if (best.length < 3) return best
+  // Die letzte Wiederholung vor dem Versagen hat oft weniger Umfang. Sie zählt, wenn sie unten normal beginnt und zäh ist.
+  const last = best[best.length - 1], next = con[con.indexOf(last) + 1]
+  const R = median(best.map((p) => p.rom)), lo = median(best.map((p) => p.from)), hi = median(best.map((p) => p.to))
+  if (next && next.start - last.end < 8 && next.rom > 0.52 * R && next.rom < 1.5 * R && Math.abs(next.from - lo) < 0.3 * R &&
+    hi - next.to < 0.5 * R && next.to - hi < 0.4 * R && next.core > 1.2 * median(best.map((p) => p.core))) return [...best, next]
   return best
 }
 
@@ -383,7 +400,9 @@ export function analyzeSet(ex: Exercise, frames: PoseFrame[], opts: { live?: boo
   }))
   const conf = median(reps.map((r) => r.confidence))
   const quality = conf >= 0.75 && base.fps >= 15 ? 'gut' : conf >= 0.4 && base.fps >= 10 ? 'eingeschränkt' : 'unbrauchbar'
-  return { ...base, channels: res.map((c) => c.id), reps, velocityLoss: reps.length > 2 ? 1 - reps[reps.length - 1].conRel : null, quality }
+  const lead = res.find((c) => c.con.length > 0)
+  const meter = opts.live && lead ? { channel: lead.id, size, lo: median(lead.con.map((p) => p.from)), hi: median(lead.con.map((p) => p.to)) } : undefined
+  return { ...base, ...(meter && { meter }), channels: res.map((c) => c.id), reps, velocityLoss: reps.length > 2 ? 1 - reps[reps.length - 1].conRel : null, quality }
 }
 
 /** Entfernt Wiederholungen, die der Nutzer als falsch erkannt markiert hat, und rechnet Tempo und Umfang neu. */
@@ -393,4 +412,22 @@ export function withoutReps(a: SetAnalysis, removed: ReadonlySet<number>): SetAn
   const v = fastest(keep.map((r) => r.conRel)), e = fastest(keep.flatMap((r) => (r.eccRel ? [r.eccRel] : []))), rom = median(keep.map((r) => r.rom))
   const reps = keep.map((r, i) => ({ ...r, n: i + 1, rom: r.rom / rom, conRel: Math.min(1, r.conRel / v), eccRel: r.eccRel === null ? null : Math.min(1, r.eccRel / e) }))
   return { ...a, reps, velocityLoss: reps.length > 2 ? 1 - reps[reps.length - 1].conRel : null }
+}
+
+/**
+ * Endauswertung. Aufstehen und der Weg zum iPhone gehören nicht zum Satz und bleiben außen vor.
+ * Was live gezählt wurde, geht dabei nie verloren.
+ */
+export function finalize(ex: Exercise, frames: PoseFrame[], live: SetAnalysis | null): { analysis: SetAnalysis; frames: PoseFrame[] } {
+  const full = analyzeSet(ex, frames)
+  const base = live && live.reps.length > full.reps.length ? live : full
+  if (!base.reps.length) return { analysis: full, frames }
+  const first = base.reps[0], last = base.reps[base.reps.length - 1]
+  const from = first.conStart - (ex.order === 'eccentric-first' ? (first.eccDur ?? 2) : 0) - 2
+  const to = last.conEnd + (ex.order === 'concentric-first' ? (last.eccDur ?? 2) + 0.5 : 0.8)
+  const cut = frames.filter((f) => f.t >= from && f.t <= to)
+  const a = analyzeSet(ex, cut)
+  if (a.reps.length >= base.reps.length) return { analysis: a, frames: cut }
+  const { meter: _, ...kept } = base
+  return { analysis: kept, frames }
 }

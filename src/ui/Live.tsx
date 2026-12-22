@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { analyzeSet } from '../core/analyze'
 import { exerciseById } from '../core/exercises'
+import { MotionMeter, type Move } from '../core/motion'
 import type { PoseFrame, SetAnalysis } from '../core/types'
 import { drawSkeleton, PoseTracker } from '../pose/tracker'
 import type { Settings } from './App'
@@ -14,6 +15,8 @@ const AUTO_MIN = 3
 const LEAD = 15
 /** Nach so langer Pause gilt ein Beginn mit weniger als AUTO_MIN Wiederholungen als Fehlstart */
 const FALSE_START = 25
+const MOVE: Record<Move, string> = { up: 'Hoch', down: 'Runter', hold: 'Halten' }
+const s1 = (v: number) => v.toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 type Stage = 'loading' | 'waiting' | 'running'
 
 
@@ -25,9 +28,10 @@ function cameraError(e: unknown): string {
   return `Start fehlgeschlagen: ${(e as Error)?.message ?? e}`
 }
 
-export function Live({ settings, onDone, onCancel }: { settings: Settings; onDone: (f: PoseFrame[]) => void; onCancel: () => void }) {
+export function Live({ settings, onDone, onCancel }: { settings: Settings; onDone: (f: PoseFrame[], live: SetAnalysis | null) => void; onCancel: () => void }) {
   const video = useRef<HTMLVideoElement>(null), canvas = useRef<HTMLCanvasElement>(null)
   const stage = useRef<Stage>('loading'), frames = useRef<PoseFrame[]>([])
+  const gauge = useRef<HTMLDivElement>(null), phase = useRef<HTMLDivElement>(null), timer = useRef<HTMLDivElement>(null)
   const finish = useRef<() => void>(() => {})
   const [view, setView] = useState<Stage>('loading')
   const [live, setLive] = useState<SetAnalysis | null>(null)
@@ -37,13 +41,14 @@ export function Live({ settings, onDone, onCancel }: { settings: Settings; onDon
 
   useEffect(() => {
     let alive = true, stream: MediaStream | null = null, tracker: PoseTracker | null = null, lock: WakeLockSentinel | null = null
-    let handle = 0, lastAnalysis = 0, lastInfo = 0, repCount = 0, lastRepAt = 0, seenSince = 0, lostSince = 0, greeted = false, prev = 0, dtAvg = 33
+    let handle = 0, lastAnalysis = 0, lastInfo = 0, repCount = 0, lastRepAt = 0, seenSince = 0, lostSince = 0, greeted = false, latest: SetAnalysis | null = null, prev = 0, dtAvg = 33
+    const motion = new MotionMeter()
     const ex = exerciseById(settings.exerciseId), v = video.current!
     const keepAwake = async () => { try { lock = await navigator.wakeLock?.request('screen') } catch { /* Energiesparmodus */ } }
 
     finish.current = () => {
       if (!alive || stage.current !== 'running') return
-      stage.current = 'loading'; sound.end(); onDone(frames.current)
+      stage.current = 'loading'; sound.end(); onDone(frames.current, latest)
     }
     const visibility = () => {
       if (document.hidden) finish.current()
@@ -67,23 +72,36 @@ export function Live({ settings, onDone, onCancel }: { settings: Settings; onDon
 
       const buf = frames.current
       buf.push(f)
+      showMotion(f)
       if (now - lastAnalysis < 150) return
       lastAnalysis = now
       const from = repCount === 0 ? t - LEAD : repCount < AUTO_MIN && t - lastRepAt > FALSE_START ? t - LEAD : 0
       if (from && buf[0].t < from) frames.current = buf.filter((x) => x.t >= from)
       const a = analyzeSet(ex, frames.current, { live: true })
       if (a.reps.length > repCount) { sound.rep(); lastRepAt = t }
-      repCount = a.reps.length
+      repCount = a.reps.length; latest = a
       setLive(a)
       const next = repCount > 0 ? 'running' : 'waiting'
       if (stage.current !== next) go(next)
       if (repCount >= AUTO_MIN && t - lastRepAt > AUTO_END) finish.current()
     }
 
+    // Läuft mit jedem Bild und schreibt deshalb direkt in die Seite, ohne React
+    const showMotion = (f: PoseFrame) => {
+      const m = latest?.meter, g = gauge.current
+      if (!m || !g || !phase.current || !timer.current) return
+      const val = ex.channels.find((c) => c.id === m.channel)!.value(f, m.size)
+      if (val !== null && m.hi > m.lo) motion.update(f.t, (val - m.lo) / (m.hi - m.lo))
+      g.style.setProperty('--p', String(Math.max(0, Math.min(1, motion.pos))))
+      g.parentElement!.dataset.move = val === null ? 'lost' : motion.move
+      phase.current.textContent = val === null ? 'Verdeckt' : MOVE[motion.move]
+      timer.current.textContent = val === null || motion.move === 'hold' ? '' : `${s1(motion.elapsed(f.t))} s`
+    }
+
     const draw = (f: PoseFrame) => {
       const c = canvas.current
       if (!c) return
-      const h = 720, w = Math.round((h * v.videoWidth) / v.videoHeight)
+      const h = 480, w = Math.round((h * v.videoWidth) / v.videoHeight)
       if (c.width !== w || c.height !== h) { c.width = w; c.height = h }
       const g = c.getContext('2d')!
       g.drawImage(v, 0, 0, w, h)
@@ -116,7 +134,7 @@ export function Live({ settings, onDone, onCancel }: { settings: Settings; onDon
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const reps = live?.reps ?? [], last = reps[reps.length - 1]
+  const reps = live?.reps ?? [], last = reps[reps.length - 1], lastEcc = last?.eccDur
   return (
     <div className={`live ${view}`}>
       <video ref={video} playsInline muted />
@@ -135,8 +153,13 @@ export function Live({ settings, onDone, onCancel }: { settings: Settings; onDon
               <button className="quiet full" onClick={onCancel}>Abbrechen</button>
             </>
           : <>
-              <div className="big" aria-live="polite"><strong>{reps.length}</strong><span>{last ? `${last.conDur.toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} s` : ''}</span></div>
-              <div className="livebars" aria-hidden="true">{reps.slice(-16).map((r) => <i key={r.n} style={{ height: `${Math.max(6, r.conRel * 100)}%` }} />)}</div>
+              <div className="now" data-move="hold">
+                <div className="gauge" ref={gauge} aria-hidden="true"><i /></div>
+                <strong aria-live="polite" aria-label={`${reps.length} Wiederholungen`}>{reps.length}</strong>
+                <div className="phase"><div ref={phase} /><div ref={timer} className="timer" /></div>
+              </div>
+              <p className="lastrep">{last && <>Letzte: <b>{s1(last.conDur)} s hoch</b>{lastEcc !== null && lastEcc !== undefined && <>, {s1(lastEcc)} s runter</>}{reps.length > 2 && <>, Tempo {Math.round(last.conRel * 100)} %</>}</>}</p>
+              <div className="livebars" aria-hidden="true">{reps.slice(-14).map((r) => <span key={r.n}><small>{s1(r.conDur)}</small><i style={{ height: `${Math.max(6, r.conRel * 100)}%` }} /></span>)}</div>
               <button className="primary" onClick={() => finish.current()}>Satz beenden</button>
             </>}
       </div>

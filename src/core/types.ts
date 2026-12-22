@@ -58,4 +58,6 @@ export interface SetAnalysis {
   quality: 'gut' | 'eingeschränkt' | 'unbrauchbar'
   fps: number
   coverage: number
+  /** Nur live: bestes Signal und seine üblichen Endpositionen, für die laufende Anzeige */
+  meter?: { channel: string; lo: number; hi: number; size: number }
 }

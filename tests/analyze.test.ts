@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { analyzeSet, withoutReps } from '../src/core/analyze'
+import { analyzeSet, finalize, withoutReps } from '../src/core/analyze'
 import { EXERCISES, exerciseById } from '../src/core/exercises'
 import { PersonLock } from '../src/core/personLock'
 import type { PoseFrame } from '../src/core/types'
@@ -86,4 +86,16 @@ test('entfernte Wiederholungen verändern Zählung und Tempoverlust', () => {
   expect(b.reps.map((r) => r.n)).toEqual([1, 2, 3, 4, 5, 6, 7])
   expect(b.velocityLoss!).toBeLessThan(a.velocityLoss!)
   expect(withoutReps(a, new Set(a.reps.map((r) => r.n))).reps).toEqual([])
+})
+
+test.each(EXERCISES)('$name: zähe letzte Wiederholung bleibt erhalten, auch wenn man danach zum iPhone geht', (ex) => {
+  for (const last of [{ con: 3.5 }, { con: 4, stick: 0.5 }, { con: 3.5, rom: 0.75 }]) for (const [az, el] of [[0, 10], [45, 10], [135, 25]]) {
+    const lock = new PersonLock(), set: Truth[] = [...reps, { ecc: 1.4, pauseTop: 0.2, pauseBottom: 0.1, ...last }]
+    const f = simulate(ex.id, set, { az, el, enter: true, walkUp: true, aim: 0.9, dist: 3.2, seed: az + el })
+      .map((x) => (x.lm && !lock.accept(x.lm, x.t) ? { ...x, lm: null, world: null } : x))
+    const r = finalize(ex, f, analyzeSet(ex, f, { live: true })).analysis.reps, where = `${JSON.stringify(last)} az ${az}`
+    expect(r.length, where).toBe(9)
+    expect(r[8].conRel, where).toBeLessThan(r[7].conRel)
+    expect(r[8].conDur, where).toBeGreaterThan(r[7].conDur)
+  }
 })

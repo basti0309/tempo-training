@@ -47,7 +47,7 @@ export function SetView({ exercise, weightKg, analysis: a }: { exercise: Exercis
   )
 }
 
-export function Result({ exercise, weightKg, analysis, frames, source, onDone }: { exercise: Exercise; weightKg: number; analysis: SetAnalysis; frames: PoseFrame[]; source: 'live' | 'video'; onDone: () => void }) {
+export function Result({ exercise, weightKg, analysis, liveReps, frames, source, onDone }: { exercise: Exercise; weightKg: number; analysis: SetAnalysis; liveReps: number | null; frames: PoseFrame[]; source: 'live' | 'video'; onDone: () => void }) {
   const measured = analysis.reps.length
   const [removed, setRemoved] = useState<number[]>([]), [missed, setMissed] = useState(0)
   const [rir, setRir] = useState<number | 'fail' | null>(null), [note, setNote] = useState('')
@@ -66,7 +66,7 @@ export function Result({ exercise, weightKg, analysis, frames, source, onDone }:
     if (rir === null) return
     setState('busy')
     try {
-      await saveSet({ exerciseId: exercise.id, weightKg, source, analysis: final, measuredReps: measured, actualReps: total, feltRir: rir === 'fail' ? 0 : rir, toFailure: rir === 'fail', note: note.trim() }, frames)
+      await saveSet({ exerciseId: exercise.id, weightKg, source, analysis: final, measuredReps: measured, liveReps, actualReps: total, feltRir: rir === 'fail' ? 0 : rir, toFailure: rir === 'fail', note: note.trim() }, frames)
       onDone()
     } catch { setState('error') }
   }
