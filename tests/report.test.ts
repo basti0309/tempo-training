@@ -13,7 +13,7 @@ test('Bericht', () => {
       const a = analyzeSet(ex, simulate(ex.id, reps, { az, el, roll: 12, drop: 0.01, seed: az * 7 + el + 99, ...c })); n++
       q[a.quality[0]] = (q[a.quality[0]] ?? 0) + 1
       if (a.reps.length !== 8) continue
-      ok++; a.reps.forEach((r, i) => { e.push(Math.abs(r.conRel - 0.8 / con[i])); dur.push(r.conDur / con[i]) }); loss.push(Math.abs(a.velocityLoss! - (1 - 0.8 / 1.9)))
+      ok++; a.reps.forEach((r, i) => { e.push(Math.abs(r.conRel - (ex.id === 'lunge' && i > 3 ? 1 : 0.8) / con[i])); dur.push(r.conDur / con[i]) }); loss.push(Math.abs(a.velocityLoss! - (1 - (ex.id === 'lunge' ? 1 : 0.8) / 1.9)))
     }
     e.sort((a, b) => a - b); dur.sort((a, b) => a - b); const m = (x: number[]) => x.reduce((a, b) => a + b, 0) / x.length
     console.log(`REP ${name.padEnd(22)} ${ex.id.padEnd(11)} Zählung ${ok}/${n} Tempofehler Mittel ${(100 * m(e)).toFixed(1)} P95 ${(100 * e[Math.floor(.95 * e.length)]).toFixed(1)} Verlustfehler ${(100 * m(loss)).toFixed(1)} Dauer/wahr ${dur[Math.floor(dur.length / 2)]?.toFixed(2)} ${JSON.stringify(q)}`)

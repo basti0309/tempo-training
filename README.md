@@ -6,7 +6,7 @@ Stand: Messprototyp mit erster Ansage. Zählung und Tempo sind an den ersten ech
 
 ## Entscheidungen
 
-* Übungen zum Start: Liegestütze, Klimmzüge, Bankdrücken, Schulterdrücken, Langhantelrudern, Front Squats
+* Übungen zum Start: Liegestütze, Klimmzüge, Bankdrücken, Schulterdrücken, Langhantelrudern, Kreuzheben, Front Squats, Lunges (Split Squat, eine Seite nach der anderen), Alternating Lunges (Schritt nach hinten, jeder Schritt zählt)
 * Gemessen wird Zeit. Das Tempo wird nur innerhalb eines Satzes verglichen, daher sind weder Maßstab noch exakter Winkel nötig. Die Kamera muss während des Satzes stehen.
 * Kein Messbereich. Läuft jemand durchs Bild, werden diese Bilder verworfen.
 * Kein Vorlauf. Die Messung startet mit der ersten erkannten Wiederholung, der Weg in die Position wird herausgerechnet.

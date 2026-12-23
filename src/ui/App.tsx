@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
 import { finalize } from '../core/analyze'
-import { EXERCISES, exerciseById } from '../core/exercises'
+import { exerciseById } from '../core/exercises'
 import type { ExerciseId, PoseFrame, SetAnalysis } from '../core/types'
 import { learn, NEEDED, READABLE, type StopRule } from '../core/fatigue'
 import { asPast, deleteSet, exportAll, listSets, refreshSets, setWeight, type SetRecord } from '../data/db'
 import type { ModelSize } from '../pose/tracker'
+import { ExercisePicker } from './ExercisePicker'
 import { WeightField } from './WeightField'
 import { Live, type Fired } from './Live'
 import { Result, SetView } from './Result'
@@ -55,9 +56,7 @@ export function App() {
   return (
     <main>
       <h1>Neuer Satz</h1>
-      <div className="choices" role="radiogroup" aria-label="Übung">
-        {EXERCISES.map((e) => <button key={e.id} role="radio" aria-checked={e.id === s.exerciseId} onClick={() => choose(e.id)}>{e.name}</button>)}
-      </div>
+      <ExercisePicker value={s.exerciseId} sets={sets} onChange={choose} />
       <p className="last">{lastSetText(lastOf(s.exerciseId))}</p>
       <p className="muted">{ex.hint}</p>
       <div className="fields">

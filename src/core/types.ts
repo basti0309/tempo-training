@@ -11,7 +11,7 @@ export interface PoseFrame {
   world: Pt3[] | null
 }
 
-export type ExerciseId = 'pushup' | 'pullup' | 'bench' | 'press' | 'row' | 'frontsquat'
+export type ExerciseId = 'pushup' | 'pullup' | 'bench' | 'press' | 'row' | 'deadlift' | 'frontsquat' | 'lunge' | 'altlunge'
 export type PhaseOrder = 'concentric-first' | 'eccentric-first'
 
 /** Messsignal: hoher Wert bedeutet Endposition der Konzentrik. */
@@ -32,11 +32,25 @@ export interface Exercise {
   anchors: [number, number][]
   /** Am Ende der Konzentrik muss der erste Punkt über dem zweiten liegen, je links und rechts */
   above?: [number, number][]
+  /** Die Füße wechseln im Satz den Ort. Nur innerhalb einer Wiederholung muss einer stehen bleiben. */
+  anchorsMove?: boolean
+  /** In der Endauswertung zählt eine Wiederholung nur, wenn man sich danach wieder beugt */
+  needsReturn?: boolean
+  /** Ein Bein steht unten vorn. Beugen sich beide gleich, ist es eine andere Bewegung. */
+  split?: boolean
+  /** Erst alle Wiederholungen mit einem Bein vorn, dann mit dem anderen. Jede Seite wird nur mit sich verglichen. */
+  sides?: boolean
+  /** Sekunden ohne neue Wiederholung, nach denen der Satz von selbst endet */
+  autoEnd?: number
+  /** Weitere Namen für die Suche */
+  aliases: string[]
   hint: string
 }
 
 export interface Rep {
   n: number
+  /** Vorderes Bein, nur bei Übungen mit einer Seite nach der anderen */
+  side?: 'l' | 'r'
   /** Beginn, Ende in Sekunden */
   conStart: number
   conEnd: number

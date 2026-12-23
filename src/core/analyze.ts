@@ -5,10 +5,14 @@
  * innerhalb eines Satzes verglichen. Solange die Kamera steht, kürzt sich die Perspektive heraus.
  * Jede Übung liefert mehrere Signale. Sie werden getrennt ausgewertet und stimmen dann ab.
  */
-import { BODY } from './exercises'
+import { BODY, hipAngles } from './exercises'
 import { fastest } from './fatigue'
 import type { ChannelDef, Exercise, PoseFrame, Rep, SetAnalysis } from './types'
 
+/** Anteil der Hüftbeugung, die bei needsReturn wieder erreicht werden muss, und längste Pause oben in Sekunden */
+const RETURN = 0.4, RETURN_WAIT = 6
+/** Unterschied der Hüftwinkel in Grad, ab dem ein Bein klar vorn steht */
+const FRONT = 25
 /** Erhöhen, wenn sich Messwerte ändern. Gespeicherte Sätze werden dann aus ihren Bewegungsdaten neu berechnet. */
 export const MEASURE_VERSION = 2
 const RATE = 60
@@ -289,12 +293,14 @@ export function analyzeChannel(def: ChannelDef, ex: Exercise, frames: PoseFrame[
   const s = buildSignal(frames.map((f) => f.t), frames.map((f) => def.value(f, size)))
   if (!s) return null
   let ph = phasesOf(s, def.minAmp * 0.6, undefined, ex.order === 'concentric-first')
+  const plausible = (p: Phase) => reaches(ex, frames, size, p.end) && !(ex.split && even(frames, p.start))
   // Vor dem Gruppieren prüfen, sonst verdrängt etwa der Griff zur Stange die erste echte Wiederholung
-  const first = consistent(ph.filter((p) => p.dir > 0 && p.rom >= def.minAmp && reaches(ex, frames, size, p.end)))
+  const first = consistent(ph.filter((p) => p.dir > 0 && p.rom >= def.minAmp && plausible(p)))
   if (first.length >= 2) ph = phasesOf(s, Math.max(def.minAmp * 0.6, 0.35 * median(first.map((p) => p.rom))), { lo: median(first.map((p) => p.from)), hi: median(first.map((p) => p.to)) }, ex.order === 'concentric-first')
   const eccFirst = ex.order === 'eccentric-first'
   const candidates = ph.filter((p, i) => {
-    if (p.dir < 0 || p.rom < def.minAmp || p.through || !reaches(ex, frames, size, p.end)) return false
+    if (p.dir < 0 || p.rom < def.minAmp || p.through || !plausible(p)) return false
+    if (ex.needsReturn && !live && !returns(frames, p, ph[i + 1])) return false
     if (!eccFirst) return true
     const before = ph[i - 1]
     return !!before && before.rom >= 0.6 * p.rom
@@ -338,7 +344,7 @@ function anchored(ex: Exercise, frames: PoseFrame[], size: number, spans: [numbe
     for (const i of pair) {
       const pos = spans.map((s) => s.map((t) => anchorAt(frames, i, t)).filter((p): p is [number, number] => !!p))
       const all = pos.flat()
-      if (all.length < 6) {
+      if (all.length < 6 || ex.anchorsMove) {
         // Noch kein verlässlicher Ort bekannt: Der Punkt darf sich zumindest innerhalb der Bewegung nicht verschieben
         pos.forEach((ps, k) => {
           if (ps.length < 2) return
@@ -354,10 +360,58 @@ function anchored(ex: Exercise, frames: PoseFrame[], size: number, spans: [numbe
         if (ps.some((p) => Math.hypot(p[0] - mx, p[1] - my) > 0.2 * size)) bad[k]++
       })
     }
-    spans.forEach((_, k) => { if (known[k] > 0 && bad[k] === known[k]) ok[k] = false })
+    spans.forEach((_, k) => { if (known[k] >= (ex.anchorsMove ? pair.length : 1) && bad[k] === known[k]) ok[k] = false })
   }
   return ok
 }
+
+/** Hüftwinkel links und rechts zur Zeit t, gemittelt über gut 0,2 s */
+function hipsAt(frames: PoseFrame[], t: number): [number | null, number | null] {
+  const v: number[][] = [[], []]
+  for (const f of frames) if (f.t >= t - 0.12 && f.t <= t + 0.12) hipAngles(f).forEach((a, i) => { if (a !== null) v[i].push(a) })
+  return [v[0].length ? median(v[0]) : null, v[1].length ? median(v[1]) : null]
+}
+
+/** Beide Hüften gleich gebeugt, also kein Ausfallschritt. Ohne Sicht auf beide bleibt es offen. */
+function even(frames: PoseFrame[], t: number): boolean {
+  const [l, r] = hipsAt(frames, t)
+  return l !== null && r !== null && Math.abs(l - r) < FRONT
+}
+
+/** Geht es nach der Wiederholung wieder in die Beugung? Beim Weggehen bleibt die Hüfte gestreckt. */
+function returns(frames: PoseFrame[], p: Phase, next: Phase | undefined): boolean {
+  if (!next || next.dir > 0 || next.start - p.end > RETURN_WAIT) return false
+  const low = hipsAt(frames, p.start), top = hipsAt(frames, p.end), back = hipsAt(frames, next.end)
+  const share = [0, 1].flatMap((i) => (low[i] !== null && top[i] !== null && back[i] !== null && top[i]! - low[i]! > 20 ? [(top[i]! - back[i]!) / (top[i]! - low[i]!)] : []))
+  return share.length ? Math.max(...share) >= RETURN : next.rom >= RETURN * p.rom
+}
+
+/** Vorderes Bein je Wiederholung. Im Satz wird höchstens einmal gewechselt, einzelne Fehlmessungen fallen so heraus. */
+function frontLeg(frames: PoseFrame[], starts: number[]): ('l' | 'r' | undefined)[] {
+  const score = starts.map((t) => {
+    const [l, r] = hipsAt(frames, t), d = l !== null && r !== null ? r - l : l !== null ? 135 - l : r !== null ? r - 135 : 0
+    return Math.abs(d) < FRONT ? 0 : Math.sign(d)
+  })
+  const n = score.length
+  if (!score.some(Boolean)) return score.map(() => undefined)
+  let best = { cost: Infinity, k: n, first: 1 }
+  // Erst ohne Wechsel, dann mit mindestens zwei Wiederholungen je Seite
+  for (const k of [n, ...Array.from({ length: Math.max(0, n - 3) }, (_, i) => i + 2)]) for (const first of [1, -1]) {
+    const cost = score.filter((x, i) => x && x !== (i < k ? first : -first)).length
+    if (cost < best.cost) best = { cost, k, first }
+  }
+  return score.map((_, i) => ((i < best.k ? best.first : -best.first) > 0 ? 'l' : 'r'))
+}
+
+/** Wiederholungen der Seite, die zuletzt dran war. Ohne Seiten der ganze Satz. */
+export const lastSide = (reps: Rep[]) => reps.filter((r) => r.side === reps[reps.length - 1].side)
+
+/** Bezug ist die schnellste Wiederholung, bei getrennten Seiten die schnellste derselben Seite */
+function relative(reps: Rep[]): Rep[] {
+  const top = (side: Rep['side'], f: (r: Rep) => number | null) => fastest(reps.filter((r) => r.side === side).flatMap((r) => { const x = f(r); return x ? [x] : [] }))
+  return reps.map((r, i) => ({ ...r, n: i + 1, conRel: r.conRel / top(r.side, (x) => x.conRel), eccRel: r.eccRel === null ? null : r.eccRel / top(r.side, (x) => x.eccRel) }))
+}
+const loss = (reps: Rep[]) => (reps.length > 2 ? Math.max(0, 1 - reps[reps.length - 1].conRel) : null)
 
 /** Verwirft Bewegungen, die nicht bis über den verlangten Punkt reichen. Ohne Sicht darauf zählen sie. */
 function reaches(ex: Exercise, frames: PoseFrame[], size: number, t: number): boolean {
@@ -451,24 +505,24 @@ export function analyzeSet(ex: Exercise, frames: PoseFrame[], opts: { live?: boo
       confidence: Math.max(0, Math.min(1, cov * (0.4 + 0.6 * conCore[i].agree) * Math.min(1, 0.5 + weight(g) / total / 2))),
     }
   })
-  const vMax = fastest(raw.map((r) => r.v)), eMax = fastest(raw.flatMap((r) => (r.ev ? [r.ev] : [])))
-  const reps: Rep[] = raw.map((r, i) => ({
-    n: i + 1, conStart: r.lead.start, conEnd: r.lead.end, conDur: r.d, eccDur: r.e, rom: r.r,
-    conRel: r.v / vMax, eccRel: r.ev === null ? null : r.ev / eMax, confidence: r.confidence,
-  }))
+  const sides = ex.sides ? frontLeg(frames, raw.map((r) => r.lead.start)) : []
+  const reps = relative(raw.map((r, i) => ({
+    n: i + 1, ...(sides[i] && { side: sides[i] }), conStart: r.lead.start, conEnd: r.lead.end, conDur: r.d, eccDur: r.e, rom: r.r,
+    conRel: r.v, eccRel: r.ev, confidence: r.confidence,
+  })))
   const conf = median(reps.map((r) => r.confidence))
   const quality = conf >= 0.75 && base.fps >= 15 ? 'gut' : conf >= 0.4 && base.fps >= 10 ? 'eingeschränkt' : 'unbrauchbar'
   const lead = res.find((c) => c.con.length > 0)
   const meter = opts.live && lead ? { channel: lead.id, size, lo: median(lead.con.map((p) => p.from)), hi: median(lead.con.map((p) => p.to)) } : undefined
-  return { ...base, ...(meter && { meter }), channels: res.map((c) => c.id), reps, velocityLoss: reps.length > 2 ? Math.max(0, 1 - reps[reps.length - 1].conRel) : null, quality }
+  return { ...base, ...(meter && { meter }), channels: res.map((c) => c.id), reps, velocityLoss: loss(reps), quality }
 }
 
 /** Entfernt Wiederholungen, die der Nutzer als falsch erkannt markiert hat, und rechnet Tempo und Umfang neu. */
 export function withoutReps(a: SetAnalysis, removed: ReadonlySet<number>): SetAnalysis {
   const keep = a.reps.filter((r) => !removed.has(r.n))
-  const v = fastest(keep.map((r) => r.conRel)), e = fastest(keep.flatMap((r) => (r.eccRel ? [r.eccRel] : []))), rom = median(keep.map((r) => r.rom))
-  const reps = keep.map((r, i) => ({ ...r, n: i + 1, rom: r.rom / rom, conRel: r.conRel / v, eccRel: r.eccRel === null ? null : r.eccRel / e }))
-  return { ...a, reps, velocityLoss: reps.length > 2 ? Math.max(0, 1 - reps[reps.length - 1].conRel) : null }
+  const rom = median(keep.map((r) => r.rom))
+  const reps = relative(keep.map((r) => ({ ...r, rom: r.rom / rom })))
+  return { ...a, reps, velocityLoss: loss(reps) }
 }
 
 /**
@@ -482,11 +536,11 @@ export function strike(reps: Rep[], count: number, failed: boolean): number[] {
 
 /**
  * Endauswertung. Aufstehen und der Weg zum iPhone gehören nicht zum Satz und bleiben außen vor.
- * Was live gezählt wurde, geht dabei nie verloren.
+ * Was live gezählt wurde, geht dabei nie verloren. Nur bei needsReturn darf live eine zu viel gezählt haben.
  */
 export function finalize(ex: Exercise, frames: PoseFrame[], live: SetAnalysis | null): { analysis: SetAnalysis; frames: PoseFrame[] } {
   const full = analyzeSet(ex, frames)
-  const base = live && live.reps.length > full.reps.length ? live : full
+  const base = live && live.reps.length > full.reps.length + (ex.needsReturn && full.reps.length ? 1 : 0) ? live : full
   if (!base.reps.length) return { analysis: full, frames }
   const first = base.reps[0], last = base.reps[base.reps.length - 1]
   const from = first.conStart - (ex.order === 'eccentric-first' ? (first.eccDur ?? 2) : 0) - 2

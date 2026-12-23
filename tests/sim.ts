@@ -18,26 +18,34 @@ export interface Truth {
   /** Hängenbleiben auf halbem Weg, Anteil der Hubdauer */
   stick?: number
 }
-export interface Seg { d: number; a: number; b: number }
+/** front: Seite, die vorn steht (0 links, 1 rechts). swap: Beinwechsel im Stand */
+export interface Seg { d: number; a: number; b: number; front?: number; swap?: boolean }
 
 /** Fortschritt p(t): 1 = Ende der Konzentrik */
 export function timeline(ex: ExerciseId, reps: Truth[], tail: Seg[] = []) {
-  const eccFirst = ex !== 'pullup' && ex !== 'row' && ex !== 'press'
+  const eccFirst = ex !== 'pullup' && ex !== 'row' && ex !== 'press' && ex !== 'deadlift'
   const lift = (r: Truth, a: number, b: number): Seg[] => {
     if (!r.stick) return [{ d: r.con, a, b }]
     const m = a + 0.45 * (b - a), m2 = a + 0.52 * (b - a), h = (r.con * (1 - r.stick)) / 2
     return [{ d: h, a, b: m }, { d: r.con * r.stick, a: m, b: m2 }, { d: h, a: m2, b }]
   }
   const seg: Seg[] = [{ d: 1.5, a: eccFirst ? 1 : 0, b: eccFirst ? 1 : 0 }]
+  let i = 0
   for (const r of reps) {
+    // Split Squat: erst eine Hälfte links vorn, dann rechts. Im Wechsel: jede Wiederholung die andere Seite.
+    const half = Math.floor(reps.length / 2), front = ex === 'lunge' ? +(i >= half) : i % 2, from = seg.length
+    if (ex === 'lunge' && i === half && i) seg.push({ d: 3, a: 1, b: 1, front: 0, swap: true })
+    i++
     const bottom = 1 - (r.rom ?? 1)
     if (eccFirst) seg.push({ d: r.ecc, a: 1, b: bottom }, { d: r.pauseBottom, a: bottom, b: bottom }, ...lift(r, bottom, 1), { d: r.pauseTop, a: 1, b: 1 })
     else seg.push(...lift(r, 0, r.rom ?? 1), { d: r.pauseTop, a: r.rom ?? 1, b: r.rom ?? 1 }, { d: r.ecc, a: r.rom ?? 1, b: 0 }, { d: r.pauseBottom, a: 0, b: 0 })
+    for (const x of seg.slice(from)) x.front ??= front
   }
   seg.push(...tail)
   seg.push({ d: 1, a: seg[seg.length - 1].b, b: seg[seg.length - 1].b })
   const total = seg.reduce((s, x) => s + x.d, 0)
-  return { total, at: (t: number) => { let u = t; for (const s of seg) { if (u <= s.d) return s.a + (s.b - s.a) * (s.d ? minJerk(u / s.d) : 1); u -= s.d } return seg[seg.length - 1].b } }
+  const where = (t: number) => { let u = t; for (const s of seg) { if (u <= s.d) return { front: s.front ?? 0, swap: s.swap ? minJerk(u / s.d) : 0 }; u -= s.d } return { front: seg[seg.length - 1].front ?? seg[seg.length - 2]?.front ?? 0, swap: 0 } }
+  return { total, where, at: (t: number) => { let u = t; for (const s of seg) { if (u <= s.d) return s.a + (s.b - s.a) * (s.d ? minJerk(u / s.d) : 1); u -= s.d } return seg[seg.length - 1].b } }
 }
 
 /** Mittelgelenk zwischen a und c mit Längen l1, l2, ausgelenkt in Richtung dir */
@@ -50,7 +58,7 @@ function joint(a: V, c: V, l1: number, l2: number, dir: V): V {
   return add(add(a, e, x), o, h / n)
 }
 
-function body(ex: ExerciseId, p: number): Record<number, V> {
+function body(ex: ExerciseId, p: number, legs: { front: number; swap: number } = { front: 0, swap: 0 }): Record<number, V> {
   const o: Record<number, V> = {}
   for (const [s, side] of [[-1, 0], [1, 1]] as const) {
     let sh: V, hip: V, wr: V, ank: V, elDir: V, knDir: V
@@ -58,6 +66,17 @@ function body(ex: ExerciseId, p: number): Record<number, V> {
     else if (ex === 'bench') { sh = [0.2 * s, 0.5, 0.5]; wr = [0.32 * s, 0.65 + 0.38 * p, 0.45]; hip = [0.12 * s, 0.5, 0]; ank = [0.25 * s, 0.08, -0.5]; elDir = [s, -0.5, -0.4]; knDir = [0, 1, 0] }
     else if (ex === 'pullup') { sh = [0.2 * s, 1.68 + 0.5 * p, 0]; wr = [0.35 * s, 2.25, 0]; hip = [0.12 * s, sh[1] - 0.5, 0]; ank = [0.1 * s, sh[1] - 1.35, -0.1]; elDir = [s, -0.4, 0.3]; knDir = [0, 0, 1] }
     else if (ex === 'press') { sh = [0.2 * s, 1.43 + 0.05 * p, 0]; wr = [0.27 * s, 1.45 + 0.53 * p, 0.2 - 0.18 * p]; hip = [0.12 * s, 0.92, 0]; ank = [0.14 * s, 0.08, 0]; elDir = [0.4 * s, -1, 0.5]; knDir = [0, 0, 1] }
+    else if (ex === 'deadlift') { sh = [0.2 * s, 0.8 + 0.63 * p, 0.3 * (1 - p)]; hip = [0.12 * s, 0.58 + 0.34 * p, -0.38 * (1 - p)]; wr = [0.25 * s, 0.25 + 0.63 * p, 0.12 - 0.04 * p]; ank = [0.12 * s, 0.08, 0]; elDir = [0.3 * s, 0, -1]; knDir = [0.2 * s, 0, 1] }
+    else if (ex === 'lunge' || ex === 'altlunge') {
+      const isFront = side === legs.front
+      // Fußstellung: beim Split Squat fest, beim Schritt nach hinten geht der hintere Fuß früh zurück
+      const zf = ex === 'lunge' ? 0.35 : 0, zb = ex === 'lunge' ? -0.42 : -0.75 * minJerk(1.6 * (1 - p)), k = legs.swap
+      const z = isFront ? zf + (zb - zf) * k : zb + (zf - zb) * k, lift = Math.sin(Math.PI * k)
+      const hy = (ex === 'lunge' ? 0.84 + 0.08 * lift : 0.92) * p + 0.47 * (1 - p), hz = ex === 'lunge' ? 0 : -0.25 * (1 - p)
+      hip = [0.12 * s, hy, hz]; sh = [0.2 * s, hy + 0.51, hz + 0.05]; wr = [0.27 * s, sh[1] - 0.55, hz + 0.05]
+      ank = [0.12 * s, 0.08 + (isFront ? 0 : 0.12 * Math.min(1, 1.6 * (ex === 'lunge' ? 1 : 1 - p))) * (1 - k) + 0.1 * lift, z]
+      elDir = [0.3 * s, 0, -1]; knDir = isFront ? [0, 0, 1] : [0, -1, 0.5]
+    }
     else if (ex === 'row') { sh = [0.2 * s, 1.12, 0.35]; wr = [0.28 * s, 0.6 + 0.4 * p, 0.3]; hip = [0.12 * s, 0.9, -0.1]; ank = [0.12 * s, 0.08, 0]; elDir = [s * 0.5, 0.3, -1]; knDir = [0, 0, 1] }
     else { sh = [0.2 * s, 0.95 + 0.48 * p, 0.05]; hip = [0.12 * s, 0.42 + 0.5 * p, -0.3 * (1 - p)]; wr = [0.25 * s, sh[1] + 0.02, 0.2]; ank = [0.18 * s, 0.08, 0]; elDir = [0, 0.2, 1]; knDir = [0.4 * s, 0, 1] }
     o[11 + side] = sh; o[15 + side] = wr; o[23 + side] = hip; o[27 + side] = ank
@@ -84,13 +103,13 @@ export function simulate(ex: ExerciseId, reps: Truth[], cam: Cam): PoseFrame[] {
   const base = timeline(ex, reps, cam.tail), E = cam.enter ? ENTER : 0, stand = standing()
   const tl = { total: base.total + 2 * E + (cam.walkUp ? 3 : 0) }, fps = cam.fps ?? 30, dist = cam.dist ?? 3
   const az = (cam.az * Math.PI) / 180, el = (cam.el * Math.PI) / 180, ro = ((cam.roll ?? 0) * Math.PI) / 180
-  const c0: V = [0, cam.aim ?? (ex === 'pullup' ? 1.5 : ex === 'press' ? 1.2 : ex === 'frontsquat' || ex === 'row' ? 0.9 : 0.5), 0]
+  const c0: V = [0, cam.aim ?? (ex === 'pullup' ? 1.5 : ex === 'press' ? 1.2 : ex === 'frontsquat' || ex === 'row' || ex === 'deadlift' || ex.endsWith('lunge') ? 0.9 : 0.5), 0]
   const out: PoseFrame[] = []
   let gap = 0
   // Rauschen ist zeitlich korreliert, wie bei echten Posenmodellen
   const ns = Array.from({ length: 33 }, () => [0, 0, 0, 0, 0])
   for (let t = 0; t < tl.total; t += (1 / fps) * (0.8 + 0.4 * u())) {
-    const b = body(ex, base.at(Math.max(0, Math.min(base.total, t - E))))
+    const at = Math.max(0, Math.min(base.total, t - E)), b = body(ex, base.at(at), base.where(at))
     if (E) {
       const k = Math.min(minJerk((t - 1.5) / 1.5), minJerk((base.total + 2 * E - 1.5 - t) / 1.5))
       for (const i of Object.keys(b)) b[+i] = add(stand[+i], add(b[+i], stand[+i], -1), k)

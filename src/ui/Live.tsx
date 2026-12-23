@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { analyzeSet } from '../core/analyze'
+import { analyzeSet, lastSide } from '../core/analyze'
 import { exerciseById } from '../core/exercises'
 import { Announcer, spoken, type StopRule } from '../core/fatigue'
 import { MotionMeter, type Move } from '../core/motion'
@@ -8,7 +8,7 @@ import { drawSkeleton, PoseTracker } from '../pose/tracker'
 import type { Settings } from './App'
 import { sound } from './audio'
 
-/** Ohne neue Wiederholung endet der Satz nach dieser Zeit von selbst */
+/** Ohne neue Wiederholung endet der Satz nach dieser Zeit von selbst, sofern die Übung nichts anderes vorgibt */
 const AUTO_END = 12
 /** Erst ab so vielen Wiederholungen. Davor könnte es noch eine Bewegung beim Aufbauen gewesen sein. */
 const AUTO_MIN = 3
@@ -47,13 +47,14 @@ export function Live({ settings, rule, onDone, onCancel }: { settings: Settings;
     let alive = true, stream: MediaStream | null = null, tracker: PoseTracker | null = null, lock: WakeLockSentinel | null = null
     let handle = 0, lastAnalysis = 0, lastInfo = 0, repCount = 0, lastRepAt = 0, seenSince = 0, lostSince = 0, greeted = false, latest: SetAnalysis | null = null,  prev = 0, dtAvg = 33
     let saidRep = 0, beeped = 0
-    const motion = new MotionMeter(), announcer = rule && new Announcer(rule)
+    const motion = new MotionMeter(), fatigue = { from: 0, announcer: rule && new Announcer(rule) }
+    let firedAt: number | null = null
     const ex = exerciseById(settings.exerciseId), v = video.current!
     const keepAwake = async () => { try { lock = await navigator.wakeLock?.request('screen') } catch { /* Energiesparmodus */ } }
 
     finish.current = () => {
       if (!alive || stage.current !== 'running') return
-      stage.current = 'loading'; sound.end(); onDone(frames.current, latest, announcer?.last ? { kind: 'stop', rep: announcer.last } : null)
+      stage.current = 'loading'; sound.end(); onDone(frames.current, latest, firedAt ? { kind: 'stop', rep: firedAt } : null)
     }
     const visibility = () => {
       if (document.hidden) finish.current()
@@ -86,7 +87,11 @@ export function Live({ settings, rule, onDone, onCancel }: { settings: Settings;
       const isNew = a.reps.length > repCount
       if (isNew) lastRepAt = t
       // Direkt nach der Wiederholung. Die Ansage ersetzt deren Ton.
-      const tempo = a.reps.map((r) => r.conRel), stop = announcer?.update(tempo) ?? false
+      // Bei getrennten Seiten beginnt die Bewertung mit dem Wechsel neu
+      const side = a.reps.length ? lastSide(a.reps) : [], before = a.reps.length - side.length
+      if (before !== fatigue.from) { fatigue.from = before; fatigue.announcer = rule && new Announcer(rule) }
+      const announcer = fatigue.announcer, tempo = side.map((r) => r.conRel), stop = announcer?.update(tempo) ?? false
+      if (stop) firedAt = a.reps.length
       setStopped(announcer?.active ?? false)
       // Ton und Wert kommen je Wiederholung höchstens einmal, auch wenn die Zählung kurz schwankt.
       // Der Wert darf nachkommen, falls sie sich erst danach als zäh herausstellt.
@@ -103,7 +108,7 @@ export function Live({ settings, rule, onDone, onCancel }: { settings: Settings;
       setLive(a)
       const next = repCount > 0 ? 'running' : 'waiting'
       if (stage.current !== next) go(next)
-      if (repCount >= AUTO_MIN && t - lastRepAt > AUTO_END) finish.current()
+      if (repCount >= AUTO_MIN && t - lastRepAt > (ex.autoEnd ?? AUTO_END)) finish.current()
     }
 
     // Läuft mit jedem Bild und schreibt deshalb direkt in die Seite, ohne React

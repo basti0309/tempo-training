@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { analyzeSet, finalize, withoutReps, strike } from '../src/core/analyze'
+import { analyzeSet, finalize, lastSide, withoutReps, strike } from '../src/core/analyze'
 import { spoken } from '../src/core/fatigue'
 import { EXERCISES, exerciseById } from '../src/core/exercises'
 import { PersonLock } from '../src/core/personLock'
@@ -8,6 +8,8 @@ import { ENTER_TIME, simulate, type Cam, type Truth } from './sim'
 
 const con = [0.8, 0.8, 0.85, 0.9, 1.0, 1.15, 1.4, 1.9]
 const reps: Truth[] = con.map((c, i) => ({ con: c, ecc: 1.2 + 0.05 * i, pauseTop: 0.3, pauseBottom: i % 2 ? 0.05 : 0.3 }))
+/** Beim Split Squat zählt nur die zweite Hälfte, deren schnellste 1,0 s braucht */
+const LOSS = (id: string) => 1 - (id === 'lunge' ? 1 : 0.8) / 1.9
 const RIGHT = [12, 14, 16, 24, 26, 28]
 const join = (...parts: PoseFrame[][]) => {
   const out: PoseFrame[] = []
@@ -20,7 +22,7 @@ describe.each(EXERCISES)('$name', (ex) => {
     for (const el of [-15, 20, 55]) for (const az of [0, 60, 135, 200, 300]) {
       const a = analyzeSet(ex, simulate(ex.id, reps, { az, el, roll: 12, drop: 0.01, seed: az + el + 50 }))
       expect(a.reps.length, `az ${az} el ${el}`).toBe(8)
-      expect(Math.abs(a.velocityLoss! - (1 - 0.8 / 1.9)), `az ${az} el ${el}`).toBeLessThan(0.15)
+      expect(Math.abs(a.velocityLoss! - LOSS(ex.id)), `az ${az} el ${el}`).toBeLessThan(0.15)
     }
   })
   test('hält verdeckte Seite, Aussetzer und starkes Rauschen aus', () => {
@@ -109,8 +111,8 @@ test.each(EXERCISES)('$name: Prozentansage bei lockerem Tempo nur für die zähe
     const f = simulate(ex.id, set, { az, el, seed: az + el + 2 }), said: number[] = []
     let n = 0
     for (let i = 60; i <= f.length; i += 6) {
-      const v = analyzeSet(ex, f.slice(0, i), { live: true }).reps.map((r) => r.conRel)
-      if (v.length > n) { n = v.length; if (spoken(v, false)) said.push(n) }
+      const v = analyzeSet(ex, f.slice(0, i), { live: true }).reps
+      if (v.length > n) { n = v.length; if (spoken(lastSide(v).map((r) => r.conRel), false)) said.push(n) }
     }
     expect(said.filter((x) => x < 8), `az ${az}`).toEqual([])
     expect(said, `az ${az}`).toEqual(expect.arrayContaining([9, 10]))
@@ -157,4 +159,16 @@ test('Schulterdrücken: springende Handpunkte verfälschen das Tempo nicht', () 
   const v = analyzeSet(ex, hit).reps.map((r) => r.conRel)
   expect(v.length).toBe(6)
   expect(Math.min(...v)).toBeGreaterThan(0.8)
+})
+
+test('Lunges: erkennt den Seitenwechsel und vergleicht jede Seite nur mit sich selbst', () => {
+  // Links langsam, rechts frisch und schnell, am Ende zäh
+  const set: Truth[] = [1.4, 1.4, 1.5, 1.6, 2.8, 0.9, 0.9, 1, 1.1, 1.8].map((con) => ({ con, ecc: 1.4, pauseTop: 0.3, pauseBottom: 0.1 }))
+  for (const az of [30, 90, 150, 270]) {
+    const r = analyzeSet(exerciseById('lunge'), simulate('lunge', set, { az, el: 10, seed: az })).reps
+    expect(r.map((x) => x.side).join(''), `az ${az}`).toBe('lllllrrrrr')
+    expect(Math.max(...r.slice(0, 5).map((x) => x.conRel))).toBe(1)
+    expect(Math.abs(r[4].conRel - 0.5), `az ${az}`).toBeLessThan(0.1)
+    expect(Math.abs(r[9].conRel - 0.5), `az ${az}`).toBeLessThan(0.1)
+  }
 })

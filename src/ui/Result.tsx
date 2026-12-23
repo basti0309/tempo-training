@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { withoutReps, strike } from '../core/analyze'
-import type { Exercise, PoseFrame, SetAnalysis } from '../core/types'
+import type { Exercise, PoseFrame, Rep, SetAnalysis } from '../core/types'
 import { saveSet } from '../data/db'
 import type { Fired } from './Live'
 import { WeightField } from './WeightField'
@@ -12,7 +12,13 @@ function summary(a: SetAnalysis): string {
   const p = Math.round(a.velocityLoss * 100)
   if (p < 15 && Math.min(...a.reps.map((r) => r.conRel)) < 0.75) return 'Dein Tempo hat geschwankt, am Ende warst du wieder fast so schnell wie am besten.'
   if (p < 8) return 'Dein Tempo blieb bis zum Ende nahezu gleich.'
-  return `Deine letzte Wiederholung war ${p} % langsamer als deine schnellste.`
+  return `Deine letzte Wiederholung war ${p} % langsamer als deine schnellste${a.reps[n - 1].side ? ' auf dieser Seite' : ''}.`
+}
+
+/** Etwa „Links vorn 10, rechts vorn 9“, in der Reihenfolge im Satz */
+function sides(reps: Rep[]): string {
+  const order = [...new Set(reps.map((r) => r.side))].map((s) => `${s === 'l' ? 'links' : 'rechts'} vorn ${reps.filter((r) => r.side === s).length}`).join(', ')
+  return order[0].toUpperCase() + order.slice(1)
 }
 
 const QUALITY = {
@@ -32,6 +38,7 @@ export function SetView({ exercise, weightKg, analysis: a }: { exercise: Exercis
         <div><dt>Tempoverlust</dt><dd>{a.velocityLoss === null ? '·' : pct(a.velocityLoss)}</dd></div>
         <div><dt>Messqualität</dt><dd className="word">{a.quality}</dd></div>
       </dl>
+      {a.reps.some((r) => r.side) && <p>{sides(a.reps)}</p>}
       <p className="muted small">{QUALITY[a.quality]} {Math.round(a.fps)} Bilder/s, Person in {pct(a.coverage)} der Bilder erkannt.</p>
       {a.reps.length > 0 && <>
         <div className="seg" role="radiogroup" aria-label="Einheit">
@@ -39,7 +46,7 @@ export function SetView({ exercise, weightKg, analysis: a }: { exercise: Exercis
           <button role="radio" aria-checked={unit === 'sekunden'} onClick={() => setUnit('sekunden')}>Sekunden</button>
         </div>
         <RepChart reps={a.reps} unit={unit} />
-        <p className="muted small">{unit === 'tempo' ? '100 % ist deine schnellste Wiederholung in diesem Satz.' : 'Lange Balken bedeuten langsame Bewegung.'}</p>
+        <p className="muted small">{unit === 'tempo' ? `100 % ist deine schnellste Wiederholung in diesem Satz${a.reps.some((r) => r.side) ? ', je Seite' : ''}.` : 'Lange Balken bedeuten langsame Bewegung.'}</p>
         <details><summary>Alle Werte</summary>
           <table><thead><tr><th>Wdh.</th><th>Konz.</th><th>Exz.</th><th>Tempo</th><th>Umfang</th></tr></thead>
             <tbody>{a.reps.map((r) => <tr key={r.n}><td>{r.n}{r.confidence < UNSURE ? ' (unsicher)' : ''}</td><td>{sec(r.conDur)}</td><td>{sec(r.eccDur)}</td><td>{pct(r.conRel)}</td><td>{pct(r.rom)}</td></tr>)}</tbody>

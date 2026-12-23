@@ -1,6 +1,6 @@
 import { openDB, type DBSchema } from 'idb'
 import { BODY, exerciseById } from '../core/exercises'
-import { analyzeSet, MEASURE_VERSION, withoutReps } from '../core/analyze'
+import { analyzeSet, lastSide, MEASURE_VERSION, withoutReps } from '../core/analyze'
 import type { PastSet } from '../core/fatigue'
 import type { ExerciseId, PoseFrame, SetAnalysis } from '../core/types'
 
@@ -120,7 +120,11 @@ export async function listSets(): Promise<SetRecord[]> {
 }
 
 /** Nur Angaben, aus denen die Stoppregel lernt */
-export const asPast = (s: SetRecord): PastSet => ({ exerciseId: s.exerciseId, tempo: s.analysis.reps.map((r) => r.conRel), reps: s.actualReps, feltRir: s.feltRir, toFailure: s.toFailure })
+export const asPast = (s: SetRecord): PastSet => {
+  // Die Reserve gilt für das Ende, bei getrennten Seiten also für die zweite
+  const all = s.analysis.reps, end = all.length ? lastSide(all) : all
+  return { exerciseId: s.exerciseId, tempo: end.map((r) => r.conRel), reps: s.actualReps - (all.length - end.length), feltRir: s.feltRir, toFailure: s.toFailure }
+}
 
 /** Korrigiert das Gewicht. Lesen und Schreiben in einem Zug, damit keine andere Änderung verloren geht. */
 export async function setWeight(id: string, weightKg: number) {

@@ -53,9 +53,19 @@ const elbow = (sign: 1 | -1) => [
   angleChannel('elbowR', 'Ellenbogenwinkel rechts', R.shoulder, R.elbow, R.wrist, sign),
 ]
 
+/** Heben und Senken des ganzen Körpers über die Beine */
+const legs = () => [
+  heightChannel('shoulderL', 'Schulterhöhe links', L.shoulder),
+  heightChannel('shoulderR', 'Schulterhöhe rechts', R.shoulder),
+  heightChannel('hipL', 'Hüfthöhe links', L.hip),
+  heightChannel('hipR', 'Hüfthöhe rechts', R.hip),
+  angleChannel('kneeL', 'Kniewinkel links', L.hip, L.knee, L.ankle, 1),
+  angleChannel('kneeR', 'Kniewinkel rechts', R.hip, R.knee, R.ankle, 1),
+]
+
 export const EXERCISES: Exercise[] = [
   {
-    id: 'pushup', name: 'Liegestütze', order: 'eccentric-first',
+    id: 'pushup', name: 'Liegestütze', order: 'eccentric-first', aliases: ['push ups', 'pushups'],
     anchors: [[L.wrist, R.wrist]],
     hint: 'iPhone auf den Boden oder einen Stuhl stellen. Schultern und mindestens ein Arm sollten sichtbar sein.',
     channels: [
@@ -67,7 +77,7 @@ export const EXERCISES: Exercise[] = [
     ],
   },
   {
-    id: 'pullup', name: 'Klimmzüge', order: 'concentric-first',
+    id: 'pullup', name: 'Klimmzüge', order: 'concentric-first', aliases: ['pull ups', 'pullups', 'chin ups'],
     anchors: [[L.wrist, R.wrist]],
     hint: 'Schultern und mindestens ein Arm sollten durchgehend sichtbar sein. Von hinten oder schräg klappt gut.',
     channels: [
@@ -79,7 +89,7 @@ export const EXERCISES: Exercise[] = [
     ],
   },
   {
-    id: 'bench', name: 'Bankdrücken', order: 'eccentric-first',
+    id: 'bench', name: 'Bankdrücken', order: 'eccentric-first', aliases: ['bench press', 'brustdrücken'],
     anchors: [[L.shoulder, R.shoulder]],
     hint: 'Mindestens ein Handgelenk und ein Ellenbogen sollten sichtbar sein. Schräg vom Fußende oder von der Seite.',
     channels: [
@@ -92,7 +102,7 @@ export const EXERCISES: Exercise[] = [
   },
   {
     // Stehend oder sitzend. Hüfte und Schultern bleiben stehen, nur die Arme bewegen sich.
-    id: 'press', name: 'Schulterdrücken', order: 'concentric-first',
+    id: 'press', name: 'Schulterdrücken', order: 'concentric-first', aliases: ['shoulder press', 'overhead press', 'ohp', 'military press', 'barbell shoulder press'],
     anchors: [[L.hip, R.hip], [L.shoulder, R.shoulder]],
     // Der Griff zur Stange auf Schulterhöhe ist noch keine Wiederholung
     above: [[L.wrist, L.shoulder], [R.wrist, R.shoulder]],
@@ -109,7 +119,7 @@ export const EXERCISES: Exercise[] = [
     ],
   },
   {
-    id: 'row', name: 'Langhantelrudern', order: 'concentric-first',
+    id: 'row', name: 'Langhantelrudern', order: 'concentric-first', aliases: ['barbell row', 'bent over row', 'rudern'],
     anchors: [[L.hip, R.hip], [L.shoulder, R.shoulder]],
     hint: 'Mindestens ein Arm sollte sichtbar sein. Seitlich oder schräg von vorn.',
     channels: [
@@ -121,18 +131,48 @@ export const EXERCISES: Exercise[] = [
     ],
   },
   {
-    id: 'frontsquat', name: 'Front Squats', order: 'eccentric-first',
+    id: 'deadlift', name: 'Kreuzheben', order: 'concentric-first', aliases: ['deadlift'],
     anchors: [[L.ankle, R.ankle]],
-    hint: 'Schultern oder Hüfte sollten durchgehend sichtbar sein. Die Beine dürfen teilweise verdeckt sein.',
+    // Oben hängen die Arme. Das trennt es von Kniebeugen mit der Stange auf den Schultern.
+    above: [[L.shoulder, L.wrist], [R.shoulder, R.wrist]],
+    // Aufstehen ohne Stange nach dem Ablegen sieht genauso aus, nur folgt darauf kein Ablassen
+    needsReturn: true,
+    hint: 'Schultern, Hüfte und mindestens ein Arm sollten durchgehend sichtbar sein. Von der Seite oder schräg von vorn. Scheiben dürfen die Füße verdecken.',
     channels: [
       heightChannel('shoulderL', 'Schulterhöhe links', L.shoulder),
       heightChannel('shoulderR', 'Schulterhöhe rechts', R.shoulder),
-      heightChannel('hipL', 'Hüfthöhe links', L.hip),
-      heightChannel('hipR', 'Hüfthöhe rechts', R.hip),
-      angleChannel('kneeL', 'Kniewinkel links', L.hip, L.knee, L.ankle, 1),
-      angleChannel('kneeR', 'Kniewinkel rechts', R.hip, R.knee, R.ankle, 1),
+      heightChannel('wristL', 'Handhöhe links', L.wrist),
+      heightChannel('wristR', 'Handhöhe rechts', R.wrist),
+      angleChannel('hipAngleL', 'Hüftwinkel links', L.shoulder, L.hip, L.knee, 1),
+      angleChannel('hipAngleR', 'Hüftwinkel rechts', R.shoulder, R.hip, R.knee, 1),
     ],
   },
+  {
+    id: 'frontsquat', name: 'Front Squats', order: 'eccentric-first', aliases: ['frontkniebeuge', 'kniebeugen'],
+    anchors: [[L.ankle, R.ankle]],
+    hint: 'Schultern oder Hüfte sollten durchgehend sichtbar sein. Die Beine dürfen teilweise verdeckt sein.',
+    channels: legs(),
+  },
+  {
+    id: 'lunge', name: 'Lunges', order: 'eccentric-first', aliases: ['split squat', 'ausfallschritt', 'einbeinig'],
+    anchors: [[L.ankle, R.ankle]], anchorsMove: true, split: true, sides: true,
+    // Der Seitenwechsel darf dauern
+    autoEnd: 30,
+    hint: 'Füße bleiben stehen, erst alle Wiederholungen mit einem Bein vorn, dann mit dem anderen. Am besten von der Seite oder schräg, beide Beine sichtbar.',
+    channels: legs(),
+  },
+  {
+    id: 'altlunge', name: 'Alternating Lunges', order: 'eccentric-first', aliases: ['reverse lunges', 'ausfallschritte im wechsel', 'ausfallschritt rückwärts'],
+    anchors: [[L.ankle, R.ankle]], anchorsMove: true, split: true,
+    hint: 'Schritt nach hinten, Beine im Wechsel. Jeder Schritt zählt als eine Wiederholung. Schultern oder Hüfte sollten durchgehend sichtbar sein.',
+    channels: legs(),
+  },
 ]
+
+/** 3D Winkel zwischen Rumpf und Oberschenkel, links und rechts. Aufrecht knapp 180 Grad. */
+export function hipAngles(f: PoseFrame): (number | null)[] {
+  const { lm, world } = f
+  return [L, R].map((s) => (lm && world && Math.min(lm[s.shoulder].v, lm[s.hip].v, lm[s.knee].v) >= MIN_VIS ? angle(world[s.shoulder], world[s.hip], world[s.knee]) : null))
+}
 
 export const exerciseById = (id: ExerciseId) => EXERCISES.find((e) => e.id === id)!
