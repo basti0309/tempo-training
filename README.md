@@ -23,6 +23,13 @@ Stand: Messprototyp mit erster Ansage. Zählung und Tempo sind an den ersten ech
 * Ein Stopp gibt es erst ab drei passenden Sätzen einer Übung.
 * Es kommt bei der Verlangsamung, bei der bisher laut Bestätigung das Ziel RIR erreicht war (Median der letzten acht passenden Sätze).
 
+## Fortschritt
+
+* Hauptwert ist das geschätzte Maximum nach Epley: Gewicht × (1 + mögliche Wiederholungen ÷ 30). Möglich heißt geschafft plus Reserve. Es zählt der beste Satz je Training.
+* Bei Übungen mit dem eigenen Körpergewicht zählen die möglichen Wiederholungen bei gleichem Zusatzgewicht.
+* Sätze mit 5+ in Reserve fließen nicht in die Schätzung ein, bei mehr als 15 möglichen Wiederholungen gibt es kein Maximum.
+* Bei Lunges zählt für die Schätzung die Hälfte der Wiederholungen, also ein Bein.
+
 ## Befehle
 
 ```bash
@@ -49,5 +56,5 @@ Ziel: Zählung in jedem Satz richtig oder um höchstens 1 falsch, Phasendauer h�
 0. Messprototyp (aktuell im Test)
 1. Tagebuch mit Übungsverlauf
 2. RIR Modell und Stoppsignal (erste Fassung vorhanden)
-3. Fortschritt je Übung
+3. Fortschritt je Übung (erste Fassung vorhanden)
 4. Weitere Übungen, Exzentrik als zusätzliches Signal prüfen
