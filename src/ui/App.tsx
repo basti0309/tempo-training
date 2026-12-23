@@ -9,7 +9,8 @@ import { WeightField } from './WeightField'
 import { Live, type Fired } from './Live'
 import { Result, SetView } from './Result'
 import { VideoFile } from './VideoFile'
-import { unlockAudio } from './audio'
+import { sound, unlockAudio } from './audio'
+import { lastSetSpoken, lastSetText } from './lastSet'
 
 export interface Settings { exerciseId: ExerciseId; weightKg: number; targetRir: number | null; facing: 'environment' | 'user'; model: ModelSize }
 const DEFAULTS: Settings = { exerciseId: 'pushup', weightKg: 0, targetRir: 2, facing: 'environment', model: 'full' }
@@ -28,6 +29,13 @@ export function App() {
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => setS((o) => ({ ...o, [k]: v }))
   const home = () => { refresh(); setScreen({ name: 'home' }) }
   const ex = exerciseById(s.exerciseId)
+  // sets ist nach Zeit sortiert, der neueste zuerst
+  const lastOf = (id: ExerciseId) => sets.find((r) => r.exerciseId === id)
+  const choose = (id: ExerciseId) => {
+    if (id === s.exerciseId) return
+    set('exerciseId', id)
+    sound.say(lastSetSpoken(lastOf(id)))
+  }
 
   const rule = s.targetRir === null ? null : learn(sets.map(asPast), s.exerciseId, s.targetRir)
 
@@ -48,8 +56,9 @@ export function App() {
     <main>
       <h1>Neuer Satz</h1>
       <div className="choices" role="radiogroup" aria-label="Übung">
-        {EXERCISES.map((e) => <button key={e.id} role="radio" aria-checked={e.id === s.exerciseId} onClick={() => set('exerciseId', e.id)}>{e.name}</button>)}
+        {EXERCISES.map((e) => <button key={e.id} role="radio" aria-checked={e.id === s.exerciseId} onClick={() => choose(e.id)}>{e.name}</button>)}
       </div>
+      <p className="last">{lastSetText(lastOf(s.exerciseId))}</p>
       <p className="muted">{ex.hint}</p>
       <div className="fields">
         <WeightField exerciseId={s.exerciseId} value={s.weightKg} onChange={(kg) => set('weightKg', kg)} />

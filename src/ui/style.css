@@ -40,3 +40,4 @@ details{margin-top:12px}summary{min-height:44px;line-height:44px;font-weight:600
 .q{margin:28px 0 12px}
 .panel .alert{margin:12px 0 0;padding:10px 14px;border-radius:12px;background:#fbb315;color:#17191c;font-size:20px;font-weight:700;flex:none}
 @media (max-height:600px) and (orientation:portrait){.stage{height:22dvh}.livebars{min-height:44px;margin:8px 0 10px}}
+.last{margin:14px 0 4px;font-weight:600}
