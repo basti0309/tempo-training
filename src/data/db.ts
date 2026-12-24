@@ -1,7 +1,7 @@
 import { openDB, type DBSchema } from 'idb'
 import { BODY, exerciseById } from '../core/exercises'
 import { analyzeSet, lastSide, MEASURE_VERSION, withoutReps } from '../core/analyze'
-import type { PastSet } from '../core/fatigue'
+import type { KnownSet } from '../core/reserve'
 import type { ExerciseId, PoseFrame, SetAnalysis } from '../core/types'
 
 export interface SetRecord {
@@ -15,7 +15,8 @@ export interface SetRecord {
   deletedAt: string | null
   exerciseId: ExerciseId
   weightKg: number
-  source: 'live' | 'video'
+  /** manual: ohne Kamera eingetragen, analysis ist dann leer */
+  source: 'live' | 'video' | 'manual'
   analysis: SetAnalysis
   /** Stand der Messung, mit dem analysis berechnet wurde. Fehlt in den ersten Sätzen. */
   measure?: number
@@ -28,6 +29,8 @@ export interface SetRecord {
   /** Angabe nach dem Satz, Grundlage der späteren RIR Kalibrierung */
   feltRir: number | null
   toFailure: boolean
+  /** Von der App am Ende des Satzes geschätzte Reserve, 5 steht für „5 oder mehr“. Fehlt in älteren Sätzen. */
+  estimatedRir?: number | null
   /** Ziel RIR und Wiederholung, nach der die App gewarnt oder gestoppt hat. Fehlt in älteren Sätzen. */
   targetRir?: number | null
   signal?: { kind: 'stop' | 'slower'; rep: number } | null
@@ -104,11 +107,11 @@ export async function refreshSets(): Promise<number> {
   return changed
 }
 
-export async function saveSet(r: Pick<SetRecord, 'exerciseId' | 'weightKg' | 'source' | 'analysis' | 'measuredReps' | 'liveReps' | 'actualReps' | 'feltRir' | 'toFailure' | 'targetRir' | 'signal' | 'note'>, frames: PoseFrame[]) {
+export async function saveSet(r: Pick<SetRecord, 'exerciseId' | 'weightKg' | 'source' | 'analysis' | 'measuredReps' | 'liveReps' | 'actualReps' | 'feltRir' | 'toFailure' | 'estimatedRir' | 'targetRir' | 'signal' | 'note'>, frames: PoseFrame[]) {
   const now = new Date().toISOString()
   const rec: SetRecord = { ...r, id: crypto.randomUUID(), schema: 1, measure: MEASURE_VERSION, ownerId: ownerId(), createdAt: now, updatedAt: now, deletedAt: null }
   const tx = (await db).transaction(['sets', 'tracks'], 'readwrite')
-  await Promise.all([tx.objectStore('sets').put(rec), tx.objectStore('tracks').put({ id: rec.id, data: packFrames(frames) }), tx.done])
+  await Promise.all([tx.objectStore('sets').put(rec), frames.length ? tx.objectStore('tracks').put({ id: rec.id, data: packFrames(frames) }) : null, tx.done])
   void navigator.storage?.persist?.()
   return rec
 }
@@ -119,11 +122,12 @@ export async function listSets(): Promise<SetRecord[]> {
     .map((s) => ({ ...s, analysis: withoutReps(s.analysis, new Set()) }))
 }
 
-/** Nur Angaben, aus denen die Stoppregel lernt */
-export const asPast = (s: SetRecord): PastSet => {
+/** Nur Angaben, aus denen die Schätzung der Reserve lernt */
+export const asPast = (s: SetRecord): KnownSet => {
   // Die Reserve gilt für das Ende, bei getrennten Seiten also für die zweite
   const all = s.analysis.reps, end = all.length ? lastSide(all) : all
-  return { exerciseId: s.exerciseId, tempo: end.map((r) => r.conRel), reps: s.actualReps - (all.length - end.length), feltRir: s.feltRir, toFailure: s.toFailure }
+  const reps = !all.length && exerciseById(s.exerciseId).sides ? Math.ceil(s.actualReps / 2) : s.actualReps - (all.length - end.length)
+  return { exerciseId: s.exerciseId, weightKg: s.weightKg, createdAt: s.createdAt, tempo: end.map((r) => r.conRel), reps, feltRir: s.feltRir, toFailure: s.toFailure }
 }
 
 /** Korrigiert das Gewicht. Lesen und Schreiben in einem Zug, damit keine andere Änderung verloren geht. */

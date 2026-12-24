@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { analyzeSet, lastSide } from '../core/analyze'
 import { exerciseById } from '../core/exercises'
-import { Announcer, spoken, type StopRule } from '../core/fatigue'
+import { spoken } from '../core/fatigue'
 import { MotionMeter, type Move } from '../core/motion'
+import { ReserveStop, shown, type ReserveModel } from '../core/reserve'
 import type { PoseFrame, SetAnalysis } from '../core/types'
 import { drawSkeleton, PoseTracker } from '../pose/tracker'
 import type { Settings } from './App'
 import { sound } from './audio'
+import { SetBars } from './Bars'
 
 /** Ohne neue Wiederholung endet der Satz nach dieser Zeit von selbst, sofern die Übung nichts anderes vorgibt */
 const AUTO_END = 12
@@ -27,11 +29,11 @@ function cameraError(e: unknown): string {
   const n = (e as DOMException)?.name
   if (!window.isSecureContext) return 'Die Kamera funktioniert nur über eine gesicherte Adresse (https).'
   if (n === 'NotAllowedError') return 'Kein Zugriff auf die Kamera. Erlaube ihn in den Einstellungen und öffne die Seite neu.'
-  if (n === 'NotFoundError' || n === 'OverconstrainedError') return 'Keine passende Kamera gefunden. Wähle auf der Startseite die andere Kamera.'
+  if (n === 'NotFoundError' || n === 'OverconstrainedError') return 'Keine passende Kamera gefunden. Wähle in den Einstellungen die andere Kamera.'
   return `Start fehlgeschlagen: ${(e as Error)?.message ?? e}`
 }
 
-export function Live({ settings, rule, onDone, onCancel }: { settings: Settings; rule: StopRule | null; onDone: (f: PoseFrame[], live: SetAnalysis | null, fired: Fired | null) => void; onCancel: () => void }) {
+export function Live({ settings, model, onDone, onCancel }: { settings: Settings; model: ReserveModel; onDone: (f: PoseFrame[], live: SetAnalysis | null, fired: Fired | null) => void; onCancel: () => void }) {
   const video = useRef<HTMLVideoElement>(null), canvas = useRef<HTMLCanvasElement>(null)
   const stage = useRef<Stage>('loading'), frames = useRef<PoseFrame[]>([])
   const gauge = useRef<HTMLDivElement>(null), phase = useRef<HTMLDivElement>(null), timer = useRef<HTMLDivElement>(null)
@@ -39,7 +41,7 @@ export function Live({ settings, rule, onDone, onCancel }: { settings: Settings;
   const [view, setView] = useState<Stage>('loading')
   const [live, setLive] = useState<SetAnalysis | null>(null)
   const [info, setInfo] = useState({ fps: 0, ms: 0, seen: false, delegate: '' })
-  const [stopped, setStopped] = useState(false)
+  const [stopped, setStopped] = useState(false), [left, setLeft] = useState<number | null>(null)
   const [error, setError] = useState('')
   const go = (s: Stage) => { stage.current = s; setView(s) }
 
@@ -47,7 +49,7 @@ export function Live({ settings, rule, onDone, onCancel }: { settings: Settings;
     let alive = true, stream: MediaStream | null = null, tracker: PoseTracker | null = null, lock: WakeLockSentinel | null = null
     let handle = 0, lastAnalysis = 0, lastInfo = 0, repCount = 0, lastRepAt = 0, seenSince = 0, lostSince = 0, greeted = false, latest: SetAnalysis | null = null,  prev = 0, dtAvg = 33
     let saidRep = 0, beeped = 0
-    const motion = new MotionMeter(), fatigue = { from: 0, announcer: rule && new Announcer(rule) }
+    const motion = new MotionMeter(), fresh = () => (settings.targetRir === null ? null : new ReserveStop(model, settings.targetRir)), fatigue = { from: 0, announcer: fresh() }
     let firedAt: number | null = null
     const ex = exerciseById(settings.exerciseId), v = video.current!
     const keepAwake = async () => { try { lock = await navigator.wakeLock?.request('screen') } catch { /* Energiesparmodus */ } }
@@ -89,10 +91,13 @@ export function Live({ settings, rule, onDone, onCancel }: { settings: Settings;
       // Direkt nach der Wiederholung. Die Ansage ersetzt deren Ton.
       // Bei getrennten Seiten beginnt die Bewertung mit dem Wechsel neu
       const side = a.reps.length ? lastSide(a.reps) : [], before = a.reps.length - side.length
-      if (before !== fatigue.from) { fatigue.from = before; fatigue.announcer = rule && new Announcer(rule) }
+      if (before !== fatigue.from) { fatigue.from = before; fatigue.announcer = fresh() }
       const announcer = fatigue.announcer, tempo = side.map((r) => r.conRel), stop = announcer?.update(tempo) ?? false
       if (stop) firedAt = a.reps.length
       setStopped(announcer?.active ?? false)
+      // Beim angezeigten Stopp darf die Zahl nicht über dem Ziel stehen
+      const est = tempo.length ? shown(model.estimate(tempo)) : null
+      setLeft(announcer?.active && est !== null ? Math.min(est, settings.targetRir!) : est)
       // Ton und Wert kommen je Wiederholung höchstens einmal, auch wenn die Zählung kurz schwankt.
       // Der Wert darf nachkommen, falls sie sich erst danach als zäh herausstellt.
       const n = a.reps.length, text = announcer && n ? spoken(tempo, stop) : null
@@ -159,33 +164,35 @@ export function Live({ settings, rule, onDone, onCancel }: { settings: Settings;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const reps = live?.reps ?? [], last = reps[reps.length - 1], lastEcc = last?.eccDur
+  const reps = live?.reps ?? [], last = reps[reps.length - 1], side = reps.length ? lastSide(reps) : reps
   return (
-    <div className={`live ${view}`}>
+    <div className={`live ${view} ${stopped ? 'stop' : ''}`}>
       <video ref={video} playsInline muted />
       <div className="stage">
         <canvas ref={canvas} aria-label="Kamerabild mit erkannten Körperpunkten" />
+        {view === 'running' && !error && <>
+          <div className="count" aria-live="polite" aria-label={`${reps.length} Wiederholungen`}><b>{reps.length}</b>geschafft</div>
+          <div className="phase"><div ref={phase} /><div ref={timer} className="timer" /></div>
+        </>}
       </div>
       <div className="panel">
         {error ? <><p role="alert">{error}</p><button onClick={onCancel}>Zurück</button></>
           : view === 'loading' ? <><p>Kamera und Modell werden geladen …</p><button className="quiet" onClick={onCancel}>Abbrechen</button></>
           : view === 'waiting' ? <>
               <h1>{info.seen ? 'Leg einfach los' : 'Stell dich ins Bild'}</h1>
-              <p>Die Messung startet mit deiner ersten Wiederholung. Ein Ton sagt dir vorher, dass du erkannt wirst.</p>
+              <p>Gezählt wird ab deiner ersten Wiederholung. Ein Ton sagt dir vorher, dass du erkannt wirst.</p>
               <p className="muted small">{exerciseById(settings.exerciseId).hint}</p>
-              <p className="muted small">{info.fps} Bilder/s · {info.ms} ms · {info.delegate}</p>
-              {info.fps > 0 && info.fps < 15 && <p className="warn">Zu wenige Bilder pro Sekunde. Wähle auf der Startseite das schnelle Modell.</p>}
+              {info.fps > 0 && info.fps < 15 && <p className="warn">Nur {info.fps} Bilder pro Sekunde ({info.ms} ms, {info.delegate}). Wähle in den Einstellungen das schnelle Modell.</p>}
               <button className="quiet full" onClick={onCancel}>Abbrechen</button>
             </>
           : <>
-              <div className="now" data-move="hold">
+              <div className="meter" data-move="hold">
                 <div className="gauge" ref={gauge} aria-hidden="true"><i /></div>
-                <strong aria-live="polite" aria-label={`${reps.length} Wiederholungen`}>{reps.length}</strong>
-                <div className="phase"><div ref={phase} /><div ref={timer} className="timer" /></div>
+                <div className="left" aria-live="polite"><strong>{left === null ? '…' : left === 5 ? '5+' : left}</strong><span>{left === null ? 'Reserve ab der dritten' : 'noch drin'}</span></div>
               </div>
-              {stopped && <p className="alert" role="alert">Stopp, Ziel erreicht</p>}
-              <p className="lastrep">{last && <>Letzte: <b>{s1(last.conDur)} s hoch</b>{lastEcc !== null && lastEcc !== undefined && <>, {s1(lastEcc)} s runter</>}{reps.length > 1 && <>, Tempo {Math.round(last.conRel * 100)} %</>}</>}</p>
-              <div className="livebars" aria-hidden="true">{reps.slice(-14).map((r) => <span key={r.n}><small>{s1(r.conDur)}</small><i style={{ height: `${Math.max(6, Math.min(1, r.conRel) * 100)}%` }} /></span>)}</div>
+              {stopped && <p className="word" role="alert">Stopp</p>}
+              <SetBars reps={side} left={left ?? 0} keep={settings.targetRir ?? 0} />
+              <p className="lastrep">{last && <>Letzte {s1(last.conDur)} s hoch{last.eccDur !== null && `, ${s1(last.eccDur)} s runter`}</>}</p>
               <button className="primary" onClick={() => finish.current()}>Satz beenden</button>
             </>}
       </div>
