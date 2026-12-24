@@ -25,7 +25,7 @@ const UNDO_MS = 7000
 const EMPTY: SetAnalysis = { channels: [], reps: [], velocityLoss: null, quality: 'gut', fps: 0, coverage: 0 }
 
 interface Done { name: 'result'; exerciseId: ExerciseId; weightKg: number; frames: PoseFrame[]; source: SetRecord['source']; analysis: SetAnalysis; liveReps: number | null; fired: Fired | null; estimated: number | null; reps?: number }
-type Screen = { name: 'train' } | { name: 'overview' } | { name: 'live' } | { name: 'video'; file: File } | Done | { name: 'progress'; id: ExerciseId } | { name: 'set'; set: SetRecord; /** Öffnet beim Zurückgehen wieder den Verlauf */ from?: ExerciseId }
+type Screen = { name: 'train' } | { name: 'overview' } | { name: 'live'; /** Zählt neue Versuche nach einem Fehler */ attempt: number } | { name: 'video'; file: File } | Done | { name: 'progress'; id: ExerciseId } | { name: 'set'; set: SetRecord; /** Öffnet beim Zurückgehen wieder den Verlauf */ from?: ExerciseId }
 
 export function App() {
   const [s, setS] = useState(load)
@@ -54,7 +54,10 @@ export function App() {
     sound.say(lastSetSpoken(sets.find((r) => r.exerciseId === id)))
   }
   const done = (frames: PoseFrame[], source: 'live' | 'video', live: SetAnalysis | null, fired: Fired | null) => {
-    const { analysis } = finalize(ex, frames, live), tempo = analysis.reps.length ? lastSide(analysis.reps).map((r) => r.conRel) : []
+    let analysis = live ?? EMPTY
+    // Scheitert die genaue Auswertung, bleibt der Stand aus dem Satz
+    try { analysis = finalize(ex, frames, live).analysis } catch (e) { console.error(e) }
+    const tempo = analysis.reps.length ? lastSide(analysis.reps).map((r) => r.conRel) : []
     setScreen({ name: 'result', exerciseId: ex.id, weightKg, frames, source, analysis, liveReps: live ? live.reps.length : source === 'live' ? 0 : null, fired, estimated: tempo.length ? shown(reserve(ex.id, weightKg).estimate(tempo)) : null })
   }
   const saved = async (r: SetRecord, back: Done) => {
@@ -66,7 +69,7 @@ export function App() {
   }
   const undo = async () => { if (!toast) return; const t = toast; clearToast(); await deleteSet(t.id); await refresh(); setScreen(t.back) }
 
-  if (screen.name === 'live') return <Live settings={s} model={reserve(s.exerciseId, weightKg)} onDone={(frames, live, fired) => done(frames, 'live', live, fired)} onCancel={train} />
+  if (screen.name === 'live') return <Live key={screen.attempt} settings={s} onRetry={() => { unlockAudio(); setScreen({ name: 'live', attempt: screen.attempt + 1 }) }} model={reserve(s.exerciseId, weightKg)} onDone={(frames, live, fired) => done(frames, 'live', live, fired)} onCancel={train} />
   if (screen.name === 'video') return <VideoFile file={screen.file} settings={s} onDone={(frames) => done(frames, 'video', null, null)} onCancel={train} />
   if (screen.name === 'result') return <div className="app"><Result exercise={exerciseById(screen.exerciseId)} weightKg={screen.weightKg} source={screen.source} frames={screen.frames} analysis={screen.analysis} liveReps={screen.liveReps} reps={screen.reps} estimated={screen.estimated} targetRir={screen.source === 'live' ? s.targetRir : null} fired={screen.fired} onSaved={(r) => void saved(r, screen)} onDiscard={train} /></div>
   if (screen.name === 'set') {
@@ -90,7 +93,7 @@ export function App() {
     <div className="app">
       {tab ? <Train exerciseId={s.exerciseId} sets={sets} past={past} weightKg={weightKg} targetRir={s.targetRir} rest={rest} toast={toast}
         onExercise={choose} onWeight={setOwn} onOptions={() => setSheet('options')} onRest={() => setSheet('rest')} onUndo={() => void undo()} onSet={(r) => setScreen({ name: 'set', set: r })}
-        onStart={() => { unlockAudio(); clearToast(); setScreen({ name: 'live' }) }}
+        onStart={() => { unlockAudio(); clearToast(); setScreen({ name: 'live', attempt: 0 }) }}
         onManual={(reps) => { clearToast(); setScreen({ name: 'result', exerciseId: s.exerciseId, weightKg, frames: [], source: 'manual', analysis: EMPTY, liveReps: null, fired: null, estimated: null, reps }) }} />
         : screen.name === 'progress' ? <ProgressView key={screen.id} exerciseId={screen.id} sets={sets} onBack={() => setScreen({ name: 'overview' })} onSet={(r) => setScreen({ name: 'set', set: r, from: screen.id })} />
         : <Overview sets={sets} past={past} onOpen={progress} />}

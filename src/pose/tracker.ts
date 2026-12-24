@@ -17,14 +17,15 @@ export class PoseTracker {
 
   private constructor(private lm: PoseLandmarker, readonly delegate: 'GPU' | 'CPU') {}
 
-  static async create(model: ModelSize): Promise<PoseTracker> {
+  /** safe: ohne Grafikeinheit, falls sie im Satz ausgefallen ist */
+  static async create(model: ModelSize, safe = false): Promise<PoseTracker> {
     const vision = await FilesetResolver.forVisionTasks(asset('wasm'))
     const forced = new URLSearchParams(location.search).get('delegate')
     const make = (delegate: 'GPU' | 'CPU') => PoseLandmarker.createFromOptions(vision, {
       baseOptions: { modelAssetPath: asset(`models/pose_${model}.task`), delegate },
       runningMode: 'VIDEO', numPoses: 1,
     })
-    if (forced !== 'cpu') {
+    if (forced !== 'cpu' && !safe) {
       try { return new PoseTracker(await make('GPU'), 'GPU') } catch (e) { console.warn('GPU nicht verfügbar, nutze CPU', e) }
     }
     return new PoseTracker(await make('CPU'), 'CPU')

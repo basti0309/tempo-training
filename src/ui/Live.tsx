@@ -18,6 +18,8 @@ const AUTO_MIN = 3
 const LEAD = 15
 /** Nach so langer Pause gilt ein Beginn mit weniger als AUTO_MIN Wiederholungen als Fehlstart */
 const FALSE_START = 25
+/** Prüfungen ohne neues Bild (zwei je Sekunde), nach denen die App nachhilft und nach denen sie aufgibt */
+const STALL = 4, DEAD = 16
 const MOVE: Record<Move, string> = { up: 'Hoch', down: 'Runter', hold: 'Halten' }
 const s1 = (v: number) => v.toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 /** 'slower' kommt nur noch in älteren Sätzen vor */
@@ -30,10 +32,14 @@ function cameraError(e: unknown): string {
   if (!window.isSecureContext) return 'Die Kamera funktioniert nur über eine gesicherte Adresse (https).'
   if (n === 'NotAllowedError') return 'Kein Zugriff auf die Kamera. Erlaube ihn in den Einstellungen und öffne die Seite neu.'
   if (n === 'NotFoundError' || n === 'OverconstrainedError') return 'Keine passende Kamera gefunden. Wähle in den Einstellungen die andere Kamera.'
-  return `Start fehlgeschlagen: ${(e as Error)?.message ?? e}`
+  if (n === 'NotReadableError' || n === 'AbortError') return 'Die Kamera ist gerade belegt. Schließe andere Apps, die sie nutzen, und versuche es erneut.'
+  return 'Die Aufnahme ist fehlgeschlagen.'
 }
 
-export function Live({ settings, model, onDone, onCancel }: { settings: Settings; model: ReserveModel; onDone: (f: PoseFrame[], live: SetAnalysis | null, fired: Fired | null) => void; onCancel: () => void }) {
+/** Genaue Ursache für die Fehlersuche */
+const detail = (e: unknown) => [(e as Error)?.name, (e as Error)?.message ?? String(e)].filter(Boolean).join(': ').slice(0, 300)
+
+export function Live({ settings, model, onDone, onCancel, onRetry }: { onRetry: () => void; settings: Settings; model: ReserveModel; onDone: (f: PoseFrame[], live: SetAnalysis | null, fired: Fired | null) => void; onCancel: () => void }) {
   const video = useRef<HTMLVideoElement>(null), canvas = useRef<HTMLCanvasElement>(null)
   const stage = useRef<Stage>('loading'), frames = useRef<PoseFrame[]>([])
   const gauge = useRef<HTMLDivElement>(null), phase = useRef<HTMLDivElement>(null), timer = useRef<HTMLDivElement>(null)
@@ -42,13 +48,13 @@ export function Live({ settings, model, onDone, onCancel }: { settings: Settings
   const [live, setLive] = useState<SetAnalysis | null>(null)
   const [info, setInfo] = useState({ fps: 0, ms: 0, seen: false, delegate: '' })
   const [stopped, setStopped] = useState(false), [left, setLeft] = useState<number | null>(null)
-  const [error, setError] = useState('')
+  const [error, setError] = useState<{ text: string; detail: string } | null>(null)
   const go = (s: Stage) => { stage.current = s; setView(s) }
 
   useEffect(() => {
     let alive = true, stream: MediaStream | null = null, tracker: PoseTracker | null = null, lock: WakeLockSentinel | null = null
     let handle = 0, lastAnalysis = 0, lastInfo = 0, repCount = 0, lastRepAt = 0, seenSince = 0, lostSince = 0, greeted = false, latest: SetAnalysis | null = null,  prev = 0, dtAvg = 33
-    let saidRep = 0, beeped = 0
+    let saidRep = 0, beeped = 0, lastFrame = 0, started = false, stalls = 0, polling = false, safe = false, recovering = false, shownTime = -1
     const motion = new MotionMeter(), fresh = () => (settings.targetRir === null ? null : new ReserveStop(model, settings.targetRir)), fatigue = { from: 0, announcer: fresh() }
     let firedAt: number | null = null
     const ex = exerciseById(settings.exerciseId), v = video.current!
@@ -63,17 +69,64 @@ export function Live({ settings, model, onDone, onCancel }: { settings: Settings
       else void keepAwake()
     }
 
+    // Bei einem Fehler im Satz bleibt erhalten, was schon gezählt ist
+    const fail = (e: unknown) => {
+      if (!alive) return
+      console.error(e)
+      if (repCount > 0 && stage.current === 'running') { finish.current(); return }
+      alive = false; setError({ text: cameraError(e), detail: detail(e) }); stop()
+    }
+    /** Die Grafikeinheit kann mitten im Satz ausfallen. Dann rechnet der Prozessor weiter. */
+    const recover = async (e: unknown) => {
+      if (safe) { fail(e); return }
+      safe = recovering = true
+      const old = tracker
+      tracker = null
+      try { old?.close() } catch { /* war schon defekt */ }
+      try {
+        const next = await PoseTracker.create(settings.model, true)
+        if (!alive) { next.close(); return }
+        tracker = next; recovering = false; lastFrame = performance.now(); stalls = 0
+      } catch (x) { fail(x) }
+    }
     const onFrame = (now: number, meta: VideoFrameCallbackMetadata) => {
-      if (!alive || !tracker) return
+      if (!alive) return
       handle = v.requestVideoFrameCallback(onFrame)
-      const t = (meta.captureTime ?? now) / 1000
-      if (t <= prev) return
+      if (!polling) step(now, (meta.captureTime ?? now) / 1000)
+    }
+    const cameraOn = () => { const c = stream?.getVideoTracks()[0]; return !!c && c.readyState === 'live' && !c.muted }
+    /** Ersatz, falls der Browser neue Bilder nicht meldet */
+    const poll = () => {
+      if (!alive || !polling) return
+      requestAnimationFrame(poll)
+      if (v.readyState < 2 || v.currentTime === shownTime) return
+      shownTime = v.currentTime
+      const now = performance.now()
+      step(now, prev ? prev + (now - lastFrame) / 1000 : now / 1000)
+    }
+    // Gezählt wird in Prüfungen statt Sekunden, damit eine lange Berechnung nicht als Stillstand gilt
+    const watch = setInterval(() => {
+      if (!alive || !started || recovering || document.hidden) { stalls = 0; return }
+      // Die Uhr des Videos kann weiterlaufen, obwohl die Kamera nichts mehr liefert
+      const off = !cameraOn()
+      if (off && polling) polling = false
+      if (++stalls < STALL) return
+      if (v.paused) void v.play().catch(() => { /* nächster Versuch folgt */ })
+      if (!polling && !off) { polling = true; poll() }
+      if (stalls > DEAD) fail(new Error('Die Kamera liefert kein Bild'))
+    }, 500)
+    const step = (now: number, t: number) => {
+      if (!tracker || t <= prev) return
+      lastFrame = now; stalls = 0
+      try { frame(now, t) } catch (e) { fail(e) }
+    }
+    const frame = (now: number, t: number) => {
       if (prev) dtAvg += 0.1 * ((t - prev) * 1000 - dtAvg)
       prev = t
       let f: PoseFrame
-      try { f = tracker.detect(v, t) } catch (e) { alive = false; setError(cameraError(e)); return }
+      try { f = tracker!.detect(v, t) } catch (e) { void recover(e); return }
       draw(f)
-      if (now - lastInfo > 500) { lastInfo = now; setInfo({ fps: Math.round(1000 / dtAvg), ms: Math.round(tracker.inferenceMs), seen: !!f.lm, delegate: tracker.delegate }) }
+      if (now - lastInfo > 500) { lastInfo = now; setInfo({ fps: Math.round(1000 / dtAvg), ms: Math.round(tracker!.inferenceMs), seen: !!f.lm, delegate: tracker!.delegate }) }
       // Ein Ton meldet einmal, dass die Person erkannt ist. So muss niemand auf das Display schauen.
       if (f.lm) { lostSince = 0; seenSince ||= t } else { seenSince = 0; lostSince ||= t; if (t - lostSince > 3 && repCount === 0) greeted = false }
       if (!greeted && seenSince && t - seenSince > 1) { greeted = true; sound.ready() }
@@ -138,7 +191,7 @@ export function Live({ settings, model, onDone, onCancel }: { settings: Settings
       drawSkeleton(g, f, h, '#6fd3ff')
     }
 
-    const stop = () => { stream?.getTracks().forEach((t) => t.stop()); tracker?.close(); tracker = null; void lock?.release() }
+    const stop = () => { stream?.getTracks().forEach((t) => t.stop()); try { tracker?.close() } catch { /* war schon defekt */ } tracker = null; void lock?.release() }
     ;(async () => {
       try {
         if (!navigator.mediaDevices) throw new Error('Kamera nicht verfügbar')
@@ -154,12 +207,13 @@ export function Live({ settings, model, onDone, onCancel }: { settings: Settings
         v.srcObject = stream
         await v.play()
         await keepAwake()
+        started = true; lastFrame = performance.now()
         handle = v.requestVideoFrameCallback(onFrame)
         go('waiting')
-      } catch (e) { if (alive) { setError(cameraError(e)); stop() } }
+      } catch (e) { fail(e) }
     })()
     document.addEventListener('visibilitychange', visibility)
-    return () => { alive = false; v.cancelVideoFrameCallback(handle); document.removeEventListener('visibilitychange', visibility); stop() }
+    return () => { alive = false; clearInterval(watch); v.cancelVideoFrameCallback(handle); document.removeEventListener('visibilitychange', visibility); stop() }
     // Einstellungen ändern sich in dieser Ansicht nicht
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -176,7 +230,7 @@ export function Live({ settings, model, onDone, onCancel }: { settings: Settings
         </>}
       </div>
       <div className="panel">
-        {error ? <><p role="alert">{error}</p><button onClick={onCancel}>Zurück</button></>
+        {error ? <><h1 role="alert">{error.text}</h1><p className="muted small">{error.detail}</p><div className="retry"><button className="primary" onClick={onRetry}>Erneut versuchen</button><button className="quiet full" onClick={onCancel}>Zurück</button></div></>
           : view === 'loading' ? <><p>Kamera und Modell werden geladen …</p><button className="quiet" onClick={onCancel}>Abbrechen</button></>
           : view === 'waiting' ? <>
               <h1>{info.seen ? 'Leg einfach los' : 'Stell dich ins Bild'}</h1>

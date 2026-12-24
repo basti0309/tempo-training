@@ -70,7 +70,7 @@ export function Result({ exercise, weightKg: start, analysis, liveReps, targetRi
   // fewer: Anzahl aus dem Minusknopf. picked: selbst gewählte Messungen, sie gehen vor.
   const [fewer, setFewer] = useState(0), [picked, setPicked] = useState<number[] | null>(null), [missed, setMissed] = useState(manual ? reps : 0)
   const [weightKg, setWeightKg] = useState(start), [note, setNote] = useState('')
-  const [open, setOpen] = useState(manual || !measured), [error, setError] = useState(false), busy = useRef(false)
+  const [open, setOpen] = useState(manual || !measured), [error, setError] = useState(''), busy = useRef(false)
   // Genau eine mehr erkannt als geschafft: Das war der gescheiterte Versuch, also nichts mehr in Reserve.
   // Eine eigene Auswahl geht vor, falls sich die Messung verzählt hat.
   const extra = missed === 0 && (picked ? picked.length === 1 && picked[0] === analysis.reps[measured - 1]?.n : fewer === 1)
@@ -91,13 +91,13 @@ export function Result({ exercise, weightKg: start, analysis, liveReps, targetRi
   const toggle = (n: number) => setPicked(removed.includes(n) ? removed.filter((x) => x !== n) : [...removed, n])
   const save = async (rir: number | 'fail') => {
     if (busy.current || (total === 0 && rir !== 'fail')) return
-    busy.current = true; setError(false)
+    busy.current = true; setError('')
     const failed = rir === 'fail'
     // War nur eine zu viel gezählt, entfällt die unsicherste. Beim Versagen entfällt der letzte Versuch.
     const out = picked ?? strike(analysis.reps, drops && failed ? 1 : fewer, failed), final = withoutReps(analysis, new Set(out))
     try {
       onSaved(await saveSet({ exerciseId: exercise.id, weightKg, source, analysis: final, measuredReps: measured, liveReps, actualReps: final.reps.length + missed, feltRir: failed ? 0 : rir, toFailure: failed, estimatedRir: estimated, targetRir, signal: fired, note: note.trim() }, frames))
-    } catch { busy.current = false; setError(true) }
+    } catch (e) { busy.current = false; setError(`${(e as Error)?.name ?? ''} ${(e as Error)?.message ?? e}`.trim() || 'Unbekannter Fehler') }
   }
   return (
     <div className="view rate">
@@ -120,7 +120,7 @@ export function Result({ exercise, weightKg: start, analysis, liveReps, targetRi
       </div>}
       {!open && <SetBars reps={analysis.reps} left={Math.min(4, estimated ?? 0)} keep={0} max={16} />}
       <h2 id="rirq">Wie viele wären noch gegangen?</h2>
-      {error && <p role="alert" className="warn">Speichern fehlgeschlagen. Prüfe den freien Speicher und ob du im privaten Modus surfst.</p>}
+      {error && <p role="alert" className="warn">Speichern fehlgeschlagen. Prüfe den freien Speicher und ob du im privaten Modus surfst. ({error.slice(0, 200)})</p>}
       <div className="rir" role="group" aria-labelledby="rirq">
         {[0, 1, 2, 3, 4, 5].map((n) => <button key={n} disabled={total === 0} onClick={() => save(n)}><b>{n === 5 ? '5+' : n}</b><small>{n === estimated ? 'Schätzung' : n === 0 ? 'keine mehr' : n === 5 ? 'noch viele' : ''}</small></button>)}
       </div>
