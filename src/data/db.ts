@@ -1,6 +1,7 @@
 import { openDB, type DBSchema } from 'idb'
 import { BODY, exerciseById } from '../core/exercises'
 import { analyzeSet, lastSide, MEASURE_VERSION, withoutReps } from '../core/analyze'
+import { loadDays } from './plan'
 import type { KnownSet } from '../core/reserve'
 import type { ExerciseId, PoseFrame, SetAnalysis } from '../core/types'
 
@@ -35,6 +36,8 @@ export interface SetRecord {
   targetRir?: number | null
   signal?: { kind: 'stop' | 'slower'; rep: number } | null
   note: string
+  /** Tag aus dem Trainingsplan. Fehlt bei freiem Training. */
+  dayId?: string
 }
 
 interface Schema extends DBSchema {
@@ -107,7 +110,7 @@ export async function refreshSets(): Promise<number> {
   return changed
 }
 
-export async function saveSet(r: Pick<SetRecord, 'exerciseId' | 'weightKg' | 'source' | 'analysis' | 'measuredReps' | 'liveReps' | 'actualReps' | 'feltRir' | 'toFailure' | 'estimatedRir' | 'targetRir' | 'signal' | 'note'>, frames: PoseFrame[]) {
+export async function saveSet(r: Pick<SetRecord, 'exerciseId' | 'weightKg' | 'source' | 'analysis' | 'measuredReps' | 'liveReps' | 'actualReps' | 'feltRir' | 'toFailure' | 'estimatedRir' | 'targetRir' | 'signal' | 'note' | 'dayId'>, frames: PoseFrame[]) {
   const now = new Date().toISOString()
   const rec: SetRecord = { ...r, id: crypto.randomUUID(), schema: 1, measure: MEASURE_VERSION, ownerId: ownerId(), createdAt: now, updatedAt: now, deletedAt: null }
   const tx = (await db).transaction(['sets', 'tracks'], 'readwrite')
@@ -137,6 +140,13 @@ export async function setWeight(id: string, weightKg: number) {
   await tx.done
 }
 
+/** Ordnet Sätze nachträglich einem Tag im Plan zu */
+export async function setDay(ids: string[], dayId: string) {
+  const tx = (await db).transaction('sets', 'readwrite')
+  for (const id of ids) { const s = await tx.store.get(id); if (s) await tx.store.put({ ...s, dayId, updatedAt: new Date().toISOString() }) }
+  await tx.done
+}
+
 export async function deleteSet(id: string) {
   const d = await db
   const s = await d.get('sets', id)
@@ -154,5 +164,5 @@ export async function exportAll(): Promise<string> {
     const t = await d.get('tracks', s.id)
     if (t) tracks[s.id] = Array.from(t.data, (v) => (Number.isNaN(v) ? null : Math.round(v * 1e4) / 1e4))
   }
-  return JSON.stringify({ app: 'tempo', schema: 1, stride: STRIDE, landmarks: BODY, sets, tracks })
+  return JSON.stringify({ app: 'tempo', schema: 1, stride: STRIDE, landmarks: BODY, plan: loadDays(), sets, tracks })
 }

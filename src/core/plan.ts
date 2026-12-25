@@ -1,11 +1,12 @@
 /** Vorschläge für den nächsten Satz aus dem letzten Training mit dieser Übung */
-import { capacity, MANY, type KnownSet } from './reserve'
+import { gearOf } from './gear'
+import { capacity, WARMUP, type KnownSet } from './reserve'
 import { estimatedMax, possible, type DoneSet } from './progress'
 import type { ExerciseId } from './types'
 
 const dayKey = (d: string | Date) => new Date(d).toLocaleDateString('sv')
-/** Übungen, bei denen Scheiben auf der Langhantel gezeigt werden */
-export const BARBELL: ExerciseId[] = ['bench', 'press', 'row', 'deadlift', 'frontsquat']
+/** Wer selbst ein höheres Ziel wählt, trainiert bis dorthin, dann ist es kein Aufwärmen. */
+export const warmup = (s: { feltRir: number | null }, target: number | null) => (s.feltRir ?? 0) >= Math.max(WARMUP, (target ?? 0) + 1)
 export const BAR_KG = 20
 
 export interface Plan<T extends DoneSet> {
@@ -24,7 +25,7 @@ export function planFor<T extends DoneSet>(sets: T[], id: ExerciseId, now = new 
   const old = own.filter((s) => dayKey(s.createdAt) < key), last = old[0] && dayKey(old[0].createdAt)
   const before = old.filter((s) => dayKey(s.createdAt) === last).reverse()
   const from = before[today.length] ?? today[today.length - 1] ?? before[before.length - 1]
-  return { today, before, weightKg: from?.weightKg ?? (BARBELL.includes(id) ? BAR_KG : 0) }
+  return { today, before, weightKg: from?.weightKg ?? (gearOf(id) === 'bar' ? BAR_KG : 0) }
 }
 
 export type Aim = { kind: 'reps'; reps: number } | { kind: 'warmup' | 'new' | 'heavy' | 'light' }
@@ -32,7 +33,7 @@ export type Aim = { kind: 'reps'; reps: number } | { kind: 'warmup' | 'new' | 'h
 /** Wie viele Wiederholungen mit diesem Gewicht bis zum Ziel zu erwarten sind */
 export function aimFor<T extends DoneSet>(p: Plan<T>, past: KnownSet[], id: ExerciseId, weightKg: number, target: number, now = new Date()): Aim {
   const same = p.before[p.today.length]
-  if (same && (same.feltRir ?? 0) >= MANY && weightKg <= same.weightKg && p.before.some((s) => (s.feltRir ?? MANY) < MANY)) return { kind: 'warmup' }
+  if (same && warmup(same, target) && weightKg <= same.weightKg && p.before.some((s) => !warmup(s, target))) return { kind: 'warmup' }
   const c = capacity(past, id, weightKg, now)
   if (c === null) return { kind: 'new' }
   const reps = Math.floor(c + 0.3) - target
@@ -41,7 +42,7 @@ export function aimFor<T extends DoneSet>(p: Plan<T>, past: KnownSet[], id: Exer
 
 /** Neuer Bestwert gegenüber allen früheren Sätzen. null: kein Bestwert oder nichts zum Vergleichen */
 export function record(sets: DoneSet[], s: DoneSet): { value: number; unit: 'kg' | 'Wdh.' } | null {
-  const own = sets.filter((x) => x.exerciseId === s.exerciseId && x.id !== s.id), max = BARBELL.includes(s.exerciseId)
+  const own = sets.filter((x) => x.exerciseId === s.exerciseId && x.id !== s.id), max = gearOf(s.exerciseId) === 'bar'
   const of = (x: DoneSet) => (max ? estimatedMax(x) : x.weightKg === s.weightKg ? possible(x) : null)
   const v = of(s), old = own.map(of).filter((x) => x !== null)
   if (v === null || !old.length || Math.round(v) <= Math.round(Math.max(...old))) return null

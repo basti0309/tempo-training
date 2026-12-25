@@ -61,11 +61,13 @@ interface Props {
   reps?: number
   /** Geschätzte Reserve am Ende, 5 steht für „5 oder mehr“ */
   estimated: number | null
+  /** Tag im Plan, zu dem der Satz gehört */
+  dayId?: string
   onSaved: (s: SetRecord) => void; onDiscard: () => void
 }
 
 /** Nach dem Satz: Ein Tipp auf die Reserve speichert. Korrigieren geht vorher über „Ändern“. */
-export function Result({ exercise, weightKg: start, analysis, liveReps, targetRir, fired, frames, source, reps = 0, estimated, onSaved, onDiscard }: Props) {
+export function Result({ exercise, weightKg: start, analysis, liveReps, targetRir, fired, frames, source, reps = 0, estimated, dayId, onSaved, onDiscard }: Props) {
   const measured = analysis.reps.length, manual = source === 'manual'
   // fewer: Anzahl aus dem Minusknopf. picked: selbst gewählte Messungen, sie gehen vor.
   const [fewer, setFewer] = useState(0), [picked, setPicked] = useState<number[] | null>(null), [missed, setMissed] = useState(manual ? reps : 0)
@@ -96,7 +98,7 @@ export function Result({ exercise, weightKg: start, analysis, liveReps, targetRi
     // War nur eine zu viel gezählt, entfällt die unsicherste. Beim Versagen entfällt der letzte Versuch.
     const out = picked ?? strike(analysis.reps, drops && failed ? 1 : fewer, failed), final = withoutReps(analysis, new Set(out))
     try {
-      onSaved(await saveSet({ exerciseId: exercise.id, weightKg, source, analysis: final, measuredReps: measured, liveReps, actualReps: final.reps.length + missed, feltRir: failed ? 0 : rir, toFailure: failed, estimatedRir: estimated, targetRir, signal: fired, note: note.trim() }, frames))
+      onSaved(await saveSet({ exerciseId: exercise.id, weightKg, source, analysis: final, measuredReps: measured, liveReps, actualReps: final.reps.length + missed, feltRir: failed ? 0 : rir, toFailure: failed, estimatedRir: estimated, targetRir, signal: fired, note: note.trim(), ...(dayId && { dayId }) }, frames))
     } catch (e) { busy.current = false; setError(`${(e as Error)?.name ?? ''} ${(e as Error)?.message ?? e}`.trim() || 'Unbekannter Fehler') }
   }
   return (
@@ -109,7 +111,7 @@ export function Result({ exercise, weightKg: start, analysis, liveReps, targetRi
           <label aria-live="polite"><output>{total}</output><span>Wdh.</span></label>
           <button aria-label="Eine mehr" onClick={more}>+</button>
         </div>
-        <Weight value={weightKg} onChange={setWeightKg} />
+        <Weight id={exercise.id} value={weightKg} onChange={setWeightKg} />
         {!manual && <p className="muted small">Gemessen: {measured}{missed > 0 ? `, ${missed} nicht erkannt` : ''}. Zähle nur geschaffte Wiederholungen.</p>}
         {removed.length > 0 && <>
           <p className="small">{picked ? 'Tippe, um die Auswahl zu ändern.' : `Gestrichen ist ${extra ? 'der letzte Versuch' : 'die unsicherste Messung'}. Tippe, um eine andere zu wählen.`}</p>

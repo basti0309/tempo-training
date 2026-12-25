@@ -1,19 +1,20 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { EXERCISES, exerciseById } from '../core/exercises'
+import { CreateOwn } from './CreateOwn'
+import { CATALOG, exerciseById, hasCamera } from '../core/exercises'
 import type { ExerciseId } from '../core/types'
 import type { SetRecord } from '../data/db'
 import { searchExercises } from './search'
 import { setText } from './format'
 
 /** Das Feld zeigt die Übung und ist zugleich die Suche: ein Tipp öffnet Tastatur und Liste. sets: der neueste zuerst. */
-export function ExercisePicker({ value, sets, onChange }: { value: ExerciseId; sets: SetRecord[]; onChange: (id: ExerciseId) => void }) {
+export function ExercisePicker({ value, own, sets, onChange }: { value: ExerciseId; /** Eigene Übungen aus dem Plan */ own: ExerciseId[]; sets: SetRecord[]; onChange: (id: ExerciseId) => void }) {
   const [open, setOpen] = useState(false), [query, setQuery] = useState(''), [active, setActive] = useState(-1)
   const root = useRef<HTMLDivElement>(null), input = useRef<HTMLInputElement>(null), list = useRef<HTMLUListElement>(null)
   const name = exerciseById(value).name
   const lastOf = (id: ExerciseId) => sets.find((s) => s.exerciseId === id)
   // Zuletzt trainierte zuerst, der Rest in fester Reihenfolge
   const used = [...new Set(sets.map((s) => s.exerciseId))]
-  const order = [...used.map(exerciseById).filter(Boolean), ...EXERCISES.filter((e) => !used.includes(e.id))]
+  const order = [...used.map(exerciseById).filter(Boolean), ...CATALOG.filter((e) => !used.includes(e.id)), ...own.filter((id) => !used.includes(id)).map(exerciseById)]
   const found = searchExercises(order, query)
 
   const show = () => { if (!open) { setQuery(''); setActive(-1); setOpen(true) } }
@@ -31,7 +32,7 @@ export function ExercisePicker({ value, sets, onChange }: { value: ExerciseId; s
   useLayoutEffect(() => {
     const vv = window.visualViewport
     if (!open || !vv) return
-    const fit = () => { const l = list.current; if (l) l.style.maxHeight = `${Math.max(150, Math.min(460, vv.offsetTop + vv.height - l.getBoundingClientRect().top - 20))}px` }
+    const fit = () => { const l = list.current; if (l) l.style.maxHeight = `${Math.max(150, Math.min(460, vv.offsetTop + vv.height - l.getBoundingClientRect().top - 72))}px` }
     fit()
     vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit)
     return () => { vv.removeEventListener('resize', fit); vv.removeEventListener('scroll', fit) }
@@ -52,10 +53,10 @@ export function ExercisePicker({ value, sets, onChange }: { value: ExerciseId; s
       {open && <div className="menu">
         <ul id="exercises" role="listbox" aria-label="Übungen" ref={list}>{found.map((e, i) => (
           <li key={e.id} id={`ex-${e.id}`} role="option" aria-selected={e.id === value} className={i === active ? 'active' : ''} onClick={() => pick(e.id)}>
-            <b>{e.name}</b><small>{lastOf(e.id) ? `${setText(lastOf(e.id)!)}${lastOf(e.id)!.weightKg ? '' : ' Wdh.'}` : 'neu'}</small>
+            <b>{e.name}</b><small>{lastOf(e.id) ? `${setText(lastOf(e.id)!)}${lastOf(e.id)!.weightKg ? '' : ' Wdh.'}` : hasCamera(e.id) ? '' : 'ohne Kamera'}</small>
           </li>))}
         </ul>
-        {!found.length && <p className="muted" role="status">Keine Übung gefunden.</p>}
+        <CreateOwn key={String(!found.length)} name={query} found={found} onAdd={pick} />
       </div>}
     </div>
   )

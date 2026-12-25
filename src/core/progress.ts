@@ -4,13 +4,13 @@
  * Verglichen wird, was möglich gewesen wäre: geschaffte Wiederholungen plus angegebene Reserve.
  * Das Tempo bleibt außen vor, es ist nur innerhalb eines Satzes vergleichbar.
  */
+import { gearOf } from './gear'
 import type { ExerciseId } from './types'
 
 export interface DoneSet { id: string; createdAt: string; exerciseId: ExerciseId; weightKg: number; actualReps: number; feltRir: number | null }
 
 /** Darüber wird die Schätzung des Maximums zu ungenau */
 const MAX_REPS = 15
-const BODYWEIGHT: ExerciseId[] = ['pushup', 'pullup']
 
 /** Mögliche Wiederholungen. null ohne Angabe und bei 5, denn das steht für „5 oder mehr“. */
 export function possible(s: DoneSet): number | null {
@@ -59,9 +59,9 @@ export function progressOf<T extends DoneSet>(sets: T[], id: ExerciseId): Progre
   const loaded = own.some((s) => s.weightKg > 0)
   const days = [...byDay].map(([key, list]) => ({
     key, date: new Date(list[0].createdAt), sets: list,
-    volume: list.reduce((a, s) => a + s.actualReps * (loaded && !BODYWEIGHT.includes(id) ? s.weightKg : 1), 0),
+    volume: list.reduce((a, s) => a + s.actualReps * (loaded && gearOf(id) !== 'body' ? s.weightKg : 1), 0),
   }))
-  const metrics: Metric[] = loaded && !BODYWEIGHT.includes(id) ? ['max', 'weight', 'volume'] : ['reps', 'volume']
+  const metrics: Metric[] = loaded && gearOf(id) !== 'body' ? ['max', 'weight', 'volume'] : ['reps', 'volume']
   return { metrics, atWeight: own[0]?.weightKg ?? 0, days }
 }
 

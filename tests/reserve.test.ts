@@ -98,3 +98,12 @@ test('Trefferquote für die Anzeige nutzt nur das Wissen von damals', () => {
   expect(accuracy([{ ...set(full(8), 0), reps: 9 }, ...list])).toEqual(accuracy(list))
   expect(accuracy([])).toEqual({ sets: 0, near: 0 })
 })
+
+test('leichte Aufwärmsätze verfälschen das Ziel für schwere Sätze nicht', () => {
+  const at = (d: string, weightKg: number, reps: number, feltRir: number): KnownSet => ({ exerciseId: 'bench', weightKg, reps, feltRir, tempo: [], toFailure: false, createdAt: d })
+  const old = at('2026-03-01T10:00:00', 60, 8, 2), warm = at('2026-03-05T10:00:00', 40, 8, 4), now = new Date('2026-03-05T10:05:00')
+  expect(capacity([warm, old], 'bench', 60, now)).toBe(10)
+  // Ohne andere Sätze bleibt er die einzige Quelle, für gleiches Gewicht gilt er weiter
+  expect(capacity([warm], 'bench', 42.5, now)).toBeCloseTo(9.53, 1)
+  expect(capacity([warm, old], 'bench', 40, now)).toBe(12)
+})

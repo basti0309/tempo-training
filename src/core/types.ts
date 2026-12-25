@@ -12,6 +12,9 @@ export interface PoseFrame {
 }
 
 export type ExerciseId = 'pushup' | 'pullup' | 'bench' | 'press' | 'row' | 'deadlift' | 'frontsquat' | 'lunge' | 'altlunge'
+  | 'backsquat' | 'goblet' | 'incline' | 'closegrip' | 'dbbench' | 'dbincline' | 'dbpress' | 'chinup' | 'dip' | 'sumo'
+  | 'rdl' | 'hipthrust' | 'bulgarian' | 'legpress' | 'legext' | 'legcurl' | 'calf' | 'pulldown' | 'cablerow' | 'dbrow' | 'shrug' | 'fly' | 'lateral' | 'reversefly' | 'facepull' | 'curl' | 'barcurl' | 'hammer' | 'pushdown' | 'overhead' | 'hyper' | 'legraise' | 'crunch'
+  | `own:${'b' | 'd' | 'x'}:${string}`
 export type PhaseOrder = 'concentric-first' | 'eccentric-first'
 
 /** Messsignal: hoher Wert bedeutet Endposition der Konzentrik. */
@@ -23,10 +26,15 @@ export interface ChannelDef {
   value: (f: PoseFrame, bodySize: number) => number | null
 }
 
+/** Womit eine Übung belastet wird */
+export type Gear = 'bar' | 'dumbbell' | 'body' | 'other'
+
 export interface Exercise {
   id: ExerciseId
+  gear: Gear
   name: string
   order: PhaseOrder
+  /** Leer: Übung ohne Kamera */
   channels: ChannelDef[]
   /** Körperteile, die während des ganzen Satzes am selben Ort bleiben, je als Paar links und rechts */
   anchors: [number, number][]

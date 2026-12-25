@@ -5,6 +5,7 @@
  * Zu Beginn zählen beide gleich, mit deutlichem Abfall zählt fast nur noch das Tempo.
  */
 import { fastest, MIN_REPS, slowdown, type PastSet } from './fatigue'
+import { gearOf } from './gear'
 import type { ExerciseId } from './types'
 
 /** Ein bestätigter Satz mit Gewicht und Zeitpunkt */
@@ -12,6 +13,8 @@ export interface KnownSet extends PastSet { weightKg: number; createdAt: string 
 
 /** Ab hier heißt es nur noch „5 oder mehr“ */
 export const MANY = 5
+/** Ab so vielen in Reserve war es Aufwärmen */
+export const WARMUP = 3
 /** So weit wird gerechnet, damit die Mittelung am oberen Rand nicht verzerrt */
 const CAP = 6
 /** Bei dieser Verlangsamung hat das Tempo sein volles Gewicht */
@@ -27,7 +30,6 @@ const START: [number, number][] = [[0, 6], [0.1, 5], [0.2, 3.5], [0.35, 2], [0.5
 const START_WEIGHT = 0.5
 const NEWEST = 40
 
-const BODYWEIGHT: ExerciseId[] = ['pushup', 'pullup']
 /** Bei Schritten im Wechsel arbeitet jedes Bein nur die Hälfte */
 const share = (id: ExerciseId) => (id === 'altlunge' ? 2 : 1)
 const clamp = (v: number) => Math.max(0, Math.min(CAP, v))
@@ -39,11 +41,13 @@ export function capacity(past: KnownSet[], id: ExerciseId, weightKg: number, now
     if (p.exerciseId !== id || p.feltRir === null || p.feltRir >= MANY || p.reps < 1) return null
     const all = p.reps + p.feltRir
     if (p.weightKg === weightKg) return all
-    if (BODYWEIGHT.includes(id) || !(p.weightKg > 0) || !(weightKg > 0)) return null
+    if (gearOf(id) === 'body' || !(p.weightKg > 0) || !(weightKg > 0)) return null
     // Epley nach Wiederholungen aufgelöst
     return share(id) * 30 * ((p.weightKg / weightKg) * (1 + all / share(id) / 30) - 1)
   }
-  const known = past.flatMap((p) => { const v = at(p); return v === null ? [] : [{ v, day: day(p.createdAt) }] })
+  const all = past.flatMap((p) => { const v = at(p); return v === null ? [] : [{ v, day: day(p.createdAt), warm: p.feltRir! >= WARMUP && p.weightKg < weightKg }] })
+  // Aus leichten Aufwärmsätzen lässt sich nicht auf schwere Sätze schließen, außer es gibt nichts anderes
+  const work = all.filter((k) => !k.warm), known = work.length ? work : all
   if (!known.length) return null
   // Heute zählt der letzte Satz, denn er enthält die Ermüdung. Sonst der beste des letzten Trainings.
   const v = known[0].day === day(now) ? known[0].v : Math.max(...known.filter((k) => k.day === known[0].day).map((k) => k.v))

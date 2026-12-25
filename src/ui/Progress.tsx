@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { axis, estimatedMax, possible, progressOf, series, type Day, type Metric, type Point } from '../core/progress'
-import { EXERCISES, exerciseById } from '../core/exercises'
+import { exerciseById } from '../core/exercises'
 import type { ExerciseId } from '../core/types'
 import type { SetRecord } from '../data/db'
 import { accuracy, type KnownSet } from '../core/reserve'
@@ -163,7 +163,7 @@ function Spark({ points }: { points: P[] }) {
 
 /** Zuletzt trainierte zuerst. Die Veränderung in Prozent macht verschiedene Übungen vergleichbar. */
 function ProgressList({ sets, onOpen }: { sets: SetRecord[]; onOpen: (id: ExerciseId) => void }) {
-  const used = [...new Set(sets.map((s) => s.exerciseId))].filter((id) => EXERCISES.some((e) => e.id === id))
+  const used = [...new Set(sets.map((s) => s.exerciseId))].filter(exerciseById)
   return (
     <ul className="list">{used.map((id) => {
       const p = progressOf(sets, id), m = p.metrics[0], points = series(p, m), z = points[points.length - 1], change = points.length > 1 ? Math.round((z.value / points[0].value - 1) * 100) : null
